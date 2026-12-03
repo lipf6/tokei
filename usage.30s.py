@@ -307,6 +307,9 @@ QWENWORK_QUOTA_CACHE = _writable_path("qwenwork_quota_cache.json")
 PROVIDER_QUOTA_CACHE = _writable_path("provider_quota_cache.json")
 ANTIGRAVITY_SCAN_CACHE = _writable_path("antigravity_scan_cache.json")
 ANTIGRAVITY_CREDENTIALS_CACHE = _writable_path("antigravity_credentials.json")
+_DEFAULT_ANTIGRAVITY_ACCOUNTS_CACHE = os.path.join(_USER_DIR, "antigravity_accounts_cache.json")
+ANTIGRAVITY_ACCOUNTS_CACHE = _writable_path("antigravity_accounts_cache.json")
+_ANTIGRAVITY_ACCOUNTS_CACHE_LOCK = threading.Lock()
 # IDE 会把语言服务器的 pid / 端口 / CSRF 写进 daemon/ 下的 ls_*.json 或 hub_*.json；CLI 目前不写。
 # 命令行走不通时靠这些文件兜底，读到之后仍要校验 pid 活着、端口真的在听。
 ANTIGRAVITY_DAEMON_DIRS = (
@@ -9866,7 +9869,208 @@ def _antigravity_user_identity(payload):
     return {"plan": plan, "account": account}
 
 
-def fetch_antigravity_quota():
+def _antigravity_accounts_cache_path():
+    if ANTIGRAVITY_ACCOUNTS_CACHE != _DEFAULT_ANTIGRAVITY_ACCOUNTS_CACHE:
+        return ANTIGRAVITY_ACCOUNTS_CACHE
+    return os.path.join(_USER_DIR, "antigravity_accounts_cache.json")
+
+
+def _with_antigravity_accounts_lock(fn):
+    cache_path = _antigravity_accounts_cache_path()
+    lock_path = f"{cache_path}.lock"
+    lock_dir = os.path.dirname(lock_path)
+    if lock_dir:
+        os.makedirs(lock_dir, exist_ok=True)
+    with _ANTIGRAVITY_ACCOUNTS_CACHE_LOCK:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            try:
+                _lock_file(lock_fd)
+            except OSError:
+                return fn(cache_path)
+            try:
+                return fn(cache_path)
+            finally:
+                try:
+                    _unlock_file(lock_fd)
+                except OSError:
+                    pass
+        finally:
+            os.close(lock_fd)
+
+
+def _antigravity_snapshot_window(window):
+    if not isinstance(window, dict):
+        return None
+    window_id = str(window.get("id") or "").strip()
+    if not window_id:
+        return None
+    used_pct = _provider_percent(window.get("used_pct"))
+    remaining_pct = _provider_percent(window.get("remaining_pct"))
+    if remaining_pct is None and used_pct is not None:
+        remaining_pct = round(max(0.0, min(100.0, 100.0 - used_pct)), 6)
+    if used_pct is None and remaining_pct is not None:
+        used_pct = round(max(0.0, min(100.0, 100.0 - remaining_pct)), 6)
+    usage_known = bool(window.get("usage_known", used_pct is not None or remaining_pct is not None))
+    if not usage_known:
+        used_pct = None
+        remaining_pct = None
+    out = {
+        "id": window_id,
+        "title": str(window.get("title") or window_id),
+        "used_pct": used_pct,
+        "remaining_pct": remaining_pct,
+        "reset": _provider_epoch(window.get("reset")),
+        "window_minutes": _provider_integer(window.get("window_minutes")),
+        "detail": window.get("detail") if isinstance(window.get("detail"), str) else None,
+        "usage_known": usage_known,
+    }
+    if isinstance(window.get("scope"), str) and window["scope"].strip():
+        out["scope"] = window["scope"].strip()
+    return out
+
+
+def _normalize_antigravity_account_snapshot(entry):
+    if not isinstance(entry, dict):
+        return None
+    raw_account = entry.get("account")
+    if not isinstance(raw_account, str) or not raw_account.strip():
+        return None
+    account = raw_account.strip()
+    raw_plan = entry.get("plan")
+    plan = raw_plan.strip() if isinstance(raw_plan, str) and raw_plan.strip() else None
+    windows = []
+    for item in entry.get("windows") or []:
+        normalized = _antigravity_snapshot_window(item)
+        if normalized is not None:
+            windows.append(normalized)
+    if not windows:
+        return None
+    updated = _provider_integer(entry.get("updated"))
+    if updated is None:
+        number = _provider_number(entry.get("updated"))
+        updated = int(number) if number is not None else int(datetime.now().timestamp())
+    return {
+        "account": account,
+        "plan": plan,
+        "windows": windows,
+        "updated": updated,
+    }
+
+
+def _load_antigravity_accounts_unlocked(cache_path):
+    root = _load_json(cache_path, {})
+    raw_accounts = root.get("accounts") if isinstance(root, dict) else None
+    if not isinstance(raw_accounts, dict):
+        return {}
+    accounts = {}
+    for key, value in raw_accounts.items():
+        snapshot = _normalize_antigravity_account_snapshot(value)
+        if snapshot is None:
+            continue
+        norm_key = snapshot["account"].lower()
+        existing = accounts.get(norm_key)
+        if existing is None or snapshot["updated"] >= existing["updated"]:
+            accounts[norm_key] = snapshot
+    return accounts
+
+
+def _write_antigravity_accounts_unlocked(cache_path, accounts):
+    _atomic_write_json(cache_path, {
+        "version": 1,
+        "accounts": accounts,
+    })
+    if not _IS_WINDOWS:
+        os.chmod(cache_path, 0o600)
+
+
+def _save_antigravity_account_snapshot(quota, *, only_if_newer=False):
+    if not isinstance(quota, dict) or not quota.get("available") or quota.get("stale"):
+        return False
+    snapshot = _normalize_antigravity_account_snapshot(quota)
+    if snapshot is None:
+        return False
+    key = snapshot["account"].lower()
+
+    def write_snapshot(cache_path):
+        accounts = _load_antigravity_accounts_unlocked(cache_path)
+        existing = accounts.get(key)
+        if only_if_newer and existing is not None and snapshot["updated"] <= existing["updated"]:
+            return False
+        accounts[key] = snapshot
+        try:
+            _write_antigravity_accounts_unlocked(cache_path, accounts)
+            return True
+        except OSError:
+            return False
+
+    return _with_antigravity_accounts_lock(write_snapshot)
+
+
+def _antigravity_other_accounts(current_account=None, *, quota_available=True):
+    def read_others(cache_path):
+        return _load_antigravity_accounts_unlocked(cache_path)
+
+    accounts = _with_antigravity_accounts_lock(read_others)
+    if not accounts:
+        return []
+    current_key = current_account.strip().lower() if isinstance(current_account, str) and current_account.strip() else ""
+    if current_key:
+        others = [snap for k, snap in accounts.items() if k != current_key]
+    elif quota_available:
+        # 当前 Antigravity 正在运行但拿不到邮箱标识时，不把未知当前账号误列入「其他账号」。
+        return []
+    else:
+        # Antigravity 未运行时，仅在存在多账号记录时展示，避免单账号用户被本机快照干扰。
+        if len(accounts) < 2:
+            return []
+        others = list(accounts.values())
+    others.sort(key=lambda item: (-int(item.get("updated") or 0), item["account"].lower()))
+    return others
+
+
+def remove_antigravity_account(account):
+    """移除本机缓存中指定 Antigravity 账号的历史快照（仅操作本机文件）。"""
+    target = account.strip().lower() if isinstance(account, str) else ""
+    if not target:
+        return False
+
+    def delete_snapshot(cache_path):
+        accounts = _load_antigravity_accounts_unlocked(cache_path)
+        removed = False
+        for key in list(accounts.keys()):
+            snap_account = str(accounts[key].get("account") or "").strip().lower()
+            if key == target or snap_account == target:
+                accounts.pop(key, None)
+                removed = True
+        if not removed:
+            return True
+        try:
+            _write_antigravity_accounts_unlocked(cache_path, accounts)
+            return True
+        except OSError:
+            return False
+
+    return _with_antigravity_accounts_lock(delete_snapshot)
+
+
+_ANTIGRAVITY_IDENTITY_CHECK_TTL = 15
+
+
+def _antigravity_live_account(endpoints, status_path, metadata):
+    for endpoint in endpoints:
+        try:
+            identity_payload = _antigravity_request(endpoint, status_path, metadata)
+            identity = _antigravity_user_identity(identity_payload)
+            account = identity.get("account")
+            if isinstance(account, str) and account.strip():
+                return account.strip()
+        except Exception:
+            continue
+    return None
+
+
+def fetch_antigravity_quota(force=False):
     paths = {
         "summary": "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
         "status": "/exa.language_server_pb.LanguageServerService/GetUserStatus",
@@ -9883,8 +10087,23 @@ def fetch_antigravity_quota():
         marker = _provider_credential_marker(
             "antigravity", "quota-summary-v4", process.get("pid"),
             process.get("csrf_token"), endpoints)
-        cached = _cached_provider_quota("antigravity", marker, _PROVIDER_QUOTA_TTL)
+        cached = None if force else _cached_provider_quota(
+            "antigravity", marker, _PROVIDER_QUOTA_TTL)
         if cached:
+            cached_updated = _provider_number(cached.get("updated"))
+            now_ts = datetime.now().timestamp()
+            # 常规额度沿用 300s 缓存（耗尽账号 3600s 降频），避免频繁 forceRefresh；
+            # Antigravity 切号不重启 language_server，超过 15s 后先查轻量 GetUserStatus，
+            # 仅在检测到邮箱变化时穿透缓存刷新额度。
+            if cached_updated is not None and (now_ts - cached_updated) >= _ANTIGRAVITY_IDENTITY_CHECK_TTL:
+                live_account = _antigravity_live_account(endpoints, paths["status"], metadata)
+                cached_account = str(cached.get("account") or "").strip().lower()
+                if live_account and live_account.lower() != cached_account:
+                    cached = None
+        if cached:
+            _save_antigravity_account_snapshot(cached, only_if_newer=True)
+            cached["other_accounts"] = _antigravity_other_accounts(
+                cached.get("account"), quota_available=True)
             return cached
         process_error = None
         for endpoint in endpoints:
@@ -9901,6 +10120,9 @@ def fetch_antigravity_quota():
                     except Exception:
                         pass
                     _save_provider_quota_cache("antigravity", marker, quota)
+                    _save_antigravity_account_snapshot(quota)
+                    quota["other_accounts"] = _antigravity_other_accounts(
+                        quota.get("account"), quota_available=True)
                     return quota
             except Exception as error:
                 if process_error is None or (
@@ -9918,14 +10140,20 @@ def fetch_antigravity_quota():
         fallback = _cached_provider_quota(
             "antigravity", marker, _PROVIDER_QUOTA_FALLBACK_TTL, stale=True)
         if fallback:
+            fallback["other_accounts"] = _antigravity_other_accounts(
+                fallback.get("account"), quota_available=True)
             return fallback
     if last_error:
         raise last_error
+    others = _antigravity_other_accounts(None, quota_available=False)
+    if others:
+        return {"available": False, "other_accounts": others}
     return {}
 
 
 def scan_antigravity_quota():
-    return fetch_antigravity_quota() if _provider_quota_enabled("antigravity") else {}
+    force = "--force-antigravity-quota" in sys.argv
+    return fetch_antigravity_quota(force=force) if _provider_quota_enabled("antigravity") else {}
 
 
 # ---------- Devin（桌面端保存的套餐）----------
@@ -17448,6 +17676,10 @@ def compute(local_only=False):
             "qwenwork_quota", scan_qwenwork_quota, lambda: {}, errors) or {}
         grok_bot_cache_key = _grok_bot_provider_days_cache_key()
         provider_quotas = scan_provider_quotas(errors)
+        if _provider_quota_enabled("antigravity") and not provider_quotas.get("antigravity"):
+            others = _antigravity_other_accounts(None, quota_available=False)
+            if others:
+                provider_quotas["antigravity"] = {"available": False, "other_accounts": others}
         _cache_dashboard_days(
             cache, _CURSOR_PROVIDER_DAYS_CACHE_KEY,
             ((provider_quotas.get("cursor") or {}).get("usage") or {}).get("days", {}))
@@ -20950,6 +21182,12 @@ if __name__ == "__main__":
         daily_costs()
     elif "--write-sync" in sys.argv:
         sys.exit(write_sync_snapshot())
+    elif "--remove-antigravity-account" in sys.argv:
+        idx = sys.argv.index("--remove-antigravity-account")
+        account = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else ""
+        removed = remove_antigravity_account(account)
+        print(json.dumps({"ok": removed, "account": account.strip()}, ensure_ascii=False))
+        sys.exit(0 if removed else 1)
     elif "--projects" in sys.argv:
         projects()
     elif "--wrapped" in sys.argv:

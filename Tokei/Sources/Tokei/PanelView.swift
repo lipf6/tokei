@@ -39,6 +39,9 @@ struct PanelView: View {
     @State private var miniMaxModelsOpen = false
     @State private var openClawModelsOpen = false
     @State private var expandedModels: Set<String> = []
+    @State private var showAllAntigravityAccounts = false
+    @State private var expandedAntigravityAccounts: Set<String> = []
+    @State private var revealedAntigravityAccounts: Set<String> = []
     /// 新建的面板从哪一页开始。打开前量尺寸时按面板当前停留的页面临时设置（issue #105），
     /// 离屏截图检查各页面也用它（Tokei --shot out.png --mode settings）；平时恒为卡片页。
     static var initialMode: PanelMode = .cards
@@ -100,6 +103,7 @@ struct PanelView: View {
     @AppStorage("grokBotQuotaEnabled") private var grokBotQuotaEnabled = false
     /// 默认关闭：开启后仅查询千问办公桌面端暴露在本机回环地址上的额度接口。
     @AppStorage("qwenWorkQuotaEnabled") private var qwenWorkQuotaEnabled = false
+    @AppStorage(AntigravityRecoveryNotifier.enabledKey) private var antigravityRecoveryNotifOn = true
     @AppStorage(ActivityReporter.enabledKey) private var activityStatisticsEnabled = true
     /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
     /// 只有历史上就默认开的 Claude 5h 与 Codex 周保持默认开，其余窗口默认关，避免抢占状态栏。
@@ -1001,7 +1005,19 @@ struct PanelView: View {
                 }
                 if quota.available {
                     thinDivider
-                    providerQuotaContent(quota, tint: Theme.gemini)
+                    providerQuotaContent(
+                        quota,
+                        tint: Theme.gemini,
+                        showCurrentBadge: !quota.other_accounts.isEmpty
+                    ) {
+                        if !quota.other_accounts.isEmpty {
+                            thinDivider
+                            antigravityOtherAccountsSection(quota.other_accounts)
+                        }
+                    }
+                } else if !quota.other_accounts.isEmpty {
+                    thinDivider
+                    antigravityOtherAccountsSection(quota.other_accounts)
                 }
             }
         }
@@ -1137,7 +1153,19 @@ struct PanelView: View {
 
     @ViewBuilder
     func providerQuotaContent(_ quota: ProviderQuotaStat, tint: Color) -> some View {
-        if quota.plan != nil || quota.account != nil {
+        providerQuotaContent(quota, tint: tint, showCurrentBadge: false) {
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    func providerQuotaContent<Extra: View>(
+        _ quota: ProviderQuotaStat,
+        tint: Color,
+        showCurrentBadge: Bool = false,
+        @ViewBuilder extraContent: () -> Extra
+    ) -> some View {
+        if quota.plan != nil || quota.account != nil || showCurrentBadge {
             HStack(spacing: 6) {
                 if let plan = quota.plan, !plan.isEmpty {
                     providerQuotaPill(plan, tint: tint)
@@ -1147,6 +1175,17 @@ struct PanelView: View {
                         .id(account)
                 }
                 Spacer(minLength: 0)
+                if showCurrentBadge {
+                    Text(L("当前"))
+                        .font(.system(size: Theme.fontSize(8.5), weight: .semibold))
+                        .foregroundStyle(Color(red: 0.43, green: 0.91, blue: 0.72))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(Color(red: 0.20, green: 0.83, blue: 0.60).opacity(0.16))
+                        )
+                }
             }
         }
 
@@ -1200,6 +1239,8 @@ struct PanelView: View {
             }
         }
 
+        extraContent()
+
         if quota.stale {
             staleQuotaFootnote(
                 updated: quota.updated,
@@ -1213,6 +1254,280 @@ struct PanelView: View {
                 Spacer(minLength: 4)
             }
             .foregroundStyle(Theme.tTertiary)
+        }
+    }
+
+    @ViewBuilder
+    func antigravityOtherAccountsSection(_ accounts: [AntigravityAccountSnapshot]) -> some View {
+        let now = store.antigravityClockNow
+        let sorted = AntigravityAccountMonitor.sorted(accounts, now: now)
+        let readyCount = sorted.filter { $0.status.tone == .ready }.count
+        let visibleItems = showAllAntigravityAccounts ? sorted : Array(sorted.prefix(2))
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text(L("其他账号（本机快照）"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                if sorted.count > 1 {
+                    Text("(\(sorted.count))")
+                        .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                        .foregroundStyle(Theme.tTertiary)
+                }
+                Spacer(minLength: 4)
+                if readyCount > 0 {
+                    Text(L("%@ 个可切回", readyCount))
+                        .font(.system(size: Theme.fontSize(9), weight: .medium))
+                        .foregroundStyle(Color(red: 0.43, green: 0.91, blue: 0.72))
+                } else {
+                    HStack(spacing: 3) {
+                        Image(systemName: antigravityRecoveryNotifOn ? "bell.fill" : "bell.slash")
+                            .font(.system(size: Theme.fontSize(8)))
+                        Text(antigravityRecoveryNotifOn ? L("到点通知已开") : L("到点通知已关"))
+                            .font(.system(size: Theme.fontSize(9)))
+                    }
+                    .foregroundStyle(antigravityRecoveryNotifOn ? Theme.gemini : Theme.tTertiary)
+                }
+            }
+
+            ForEach(visibleItems) { evaluation in
+                antigravityAccountRow(evaluation)
+            }
+
+            if sorted.count > 2 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showAllAntigravityAccounts.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(showAllAntigravityAccounts
+                             ? L("收起多余账号")
+                             : L("还有 %@ 个账号 · 展开全部", sorted.count - 2))
+                        Image(systemName: showAllAntigravityAccounts ? "chevron.up" : "chevron.down")
+                            .font(.system(size: Theme.fontSize(7.5), weight: .semibold))
+                    }
+                    .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                    .foregroundStyle(Theme.tSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSPopover.didCloseNotification)) { _ in
+            revealedAntigravityAccounts.removeAll()
+        }
+    }
+
+    private func antigravityToneColors(_ tone: AntigravityAccountStatusTone) -> (dot: Color, bg: Color, fg: Color) {
+        switch tone {
+        case .ready:
+            return (
+                Color(red: 0.20, green: 0.83, blue: 0.60),
+                Color(red: 0.20, green: 0.83, blue: 0.60).opacity(0.18),
+                Color(red: 0.43, green: 0.91, blue: 0.72)
+            )
+        case .cooling:
+            return (
+                Color(red: 0.96, green: 0.62, blue: 0.04),
+                Color(red: 0.96, green: 0.62, blue: 0.04).opacity(0.18),
+                Color(red: 0.99, green: 0.83, blue: 0.30)
+            )
+        case .exhausted:
+            return (
+                Color(red: 0.94, green: 0.27, blue: 0.27),
+                Color(red: 0.94, green: 0.27, blue: 0.27).opacity(0.18),
+                Color(red: 0.99, green: 0.65, blue: 0.65)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func antigravityAccountRow(_ evaluation: AntigravityAccountEvaluation) -> some View {
+        let tone = evaluation.status.tone
+        let colors = antigravityToneColors(tone)
+        let isExpanded = expandedAntigravityAccounts.contains(evaluation.id)
+        let isRevealed = revealedAntigravityAccounts.contains(evaluation.id)
+        let displayedEmail = isRevealed
+            ? evaluation.snapshot.account
+            : ProviderAccountLabel.masked(evaluation.snapshot.account)
+        let shortPlan = AntigravityAccountMonitor.shortPlanName(evaluation.snapshot.plan)
+        let fullPlan = evaluation.snapshot.plan?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    if isExpanded {
+                        expandedAntigravityAccounts.remove(evaluation.id)
+                    } else {
+                        expandedAntigravityAccounts.insert(evaluation.id)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(colors.dot)
+                        .frame(width: 6, height: 6)
+                    if let shortPlan {
+                        Text(verbatim: shortPlan)
+                            .font(.system(size: Theme.fontSize(8.5), weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Theme.tSecondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Theme.gemini.opacity(0.18)))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .help(fullPlan ?? shortPlan)
+                    }
+                    Text(verbatim: displayedEmail)
+                        .font(.system(size: Theme.fontSize(10), design: .monospaced))
+                        .foregroundStyle(Theme.tPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(evaluation.badgeText)
+                        .font(.system(size: Theme.fontSize(9), weight: .medium, design: .monospaced))
+                        .foregroundStyle(colors.fg)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(colors.bg)
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: Theme.fontSize(7.5), weight: .semibold))
+                        .foregroundStyle(Theme.tTertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                thinDivider
+                VStack(alignment: .leading, spacing: 4) {
+                    if let fullPlan, !fullPlan.isEmpty, fullPlan != shortPlan {
+                        HStack(spacing: 6) {
+                            providerQuotaPill(fullPlan, tint: Theme.gemini)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.bottom, 1)
+                    }
+                    ForEach(evaluation.detailRows) { row in
+                        HStack(spacing: 6) {
+                            Text(L10n.data(row.title))
+                                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                                .foregroundStyle(Theme.tSecondary)
+                            Spacer(minLength: 6)
+                            Text(row.value)
+                                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                                .foregroundStyle(antigravityDetailColor(row.tone))
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        antigravityDetailFootnote(evaluation)
+                        Spacer(minLength: 4)
+                        Button {
+                            if isRevealed {
+                                revealedAntigravityAccounts.remove(evaluation.id)
+                            } else {
+                                revealedAntigravityAccounts.insert(evaluation.id)
+                            }
+                        } label: {
+                            Image(systemName: isRevealed ? "eye.slash" : "eye")
+                                .font(.system(size: Theme.fontSize(9)))
+                                .foregroundStyle(Theme.tTertiary)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(isRevealed ? L("隐藏账号") : L("显示账号"))
+
+                        Button {
+                            expandedAntigravityAccounts.remove(evaluation.id)
+                            revealedAntigravityAccounts.remove(evaluation.id)
+                            store.removeAntigravityAccount(evaluation.snapshot.account)
+                        } label: {
+                            Text(L("移除"))
+                                .font(.system(size: Theme.fontSize(9), weight: .medium))
+                                .foregroundStyle(Theme.tTertiary)
+                                .underline()
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("从本机快照移除此账号"))
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                )
+        )
+    }
+
+    private func antigravityDetailColor(_ tone: AntigravityAccountDetailRow.Tone) -> Color {
+        switch tone {
+        case .ready:
+            return Color(red: 0.43, green: 0.91, blue: 0.72)
+        case .exhausted:
+            return Color(red: 0.97, green: 0.44, blue: 0.44)
+        case .normal:
+            return Theme.tSecondary
+        case .muted:
+            return Theme.tTertiary
+        }
+    }
+
+    @ViewBuilder
+    private func antigravityDetailFootnote(_ evaluation: AntigravityAccountEvaluation) -> some View {
+        if antigravityRecoveryNotifOn {
+            switch evaluation.status {
+            case .cooling(let nextReset):
+                if let nextReset {
+                    HStack(spacing: 3) {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: Theme.fontSize(8)))
+                        Text(L("%@ 到点通知", AntigravityAccountMonitor.hourMinute(nextReset)))
+                            .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                    }
+                    .foregroundStyle(Theme.tTertiary)
+                } else if let updated = evaluation.snapshot.updated {
+                    Text(L("上次记录 %@", AntigravityAccountMonitor.hourMinute(updated)))
+                        .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                        .foregroundStyle(Theme.tTertiary)
+                }
+            case .weeklyExhausted:
+                HStack(spacing: 3) {
+                    Image(systemName: "bell.fill")
+                        .font(.system(size: Theme.fontSize(8)))
+                    Text(L("周重置时通知"))
+                        .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                }
+                .foregroundStyle(Theme.tTertiary)
+            case .recovered, .available:
+                if let updated = evaluation.snapshot.updated {
+                    Text(L("上次记录 %@", AntigravityAccountMonitor.hourMinute(updated)))
+                        .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                        .foregroundStyle(Theme.tTertiary)
+                }
+            }
+        } else if let updated = evaluation.snapshot.updated {
+            Text(L("上次记录 %@", AntigravityAccountMonitor.hourMinute(updated)))
+                .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                .foregroundStyle(Theme.tTertiary)
         }
     }
 
@@ -3019,6 +3334,7 @@ struct PanelView: View {
                     settingsUpdateSection
                     settingsPrivacySection
                     settingsSystemSection
+                    settingsAntigravityNotificationSection
                     settingsReminderSection
                     settingsSyncSection
                     if !store.syncEnabled { settingsRemoteHintSection }
@@ -3888,6 +4204,28 @@ struct PanelView: View {
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.primary.opacity(0.05)))
             }
+        }
+    }
+
+    var settingsAntigravityNotificationSection: some View {
+        settingsSection("bell.badge", L("额度恢复通知")) {
+            settingsToggleRow(L("Antigravity 额度恢复通知"), isOn: $antigravityRecoveryNotifOn)
+                .onChange(of: antigravityRecoveryNotifOn) { enabled in
+                    if enabled {
+                        store.checkAntigravityRecoveryNotifications()
+                    }
+                }
+
+            if antigravityRecoveryNotifOn {
+                settingsActionButton(icon: "bell.badge", title: L("测试提醒")) {
+                    store.antigravityNotifier.testNotification()
+                }
+            }
+
+            Text(L("已切走的其他账号 5h 冷却或周额度到达重置时间时弹窗提醒；仅读本机快照，不联网轮询。"))
+                .font(.system(size: Theme.fontSize(8.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

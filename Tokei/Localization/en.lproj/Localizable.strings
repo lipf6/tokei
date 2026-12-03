@@ -628,3 +628,30 @@
 "Antigravity 额度来自本机定时快照；不同额度窗口分别记录，缺失或过期读数会跳过。历史从开始采集后逐步积累。" = "Antigravity quota is sampled on this device. Each quota window is recorded separately; missing or expired readings are skipped. History builds up as sampling continues.";
 "显示账号" = "Show account";
 "隐藏账号" = "Hide account";
+
+/* Antigravity 多账号恢复监控 */
+"当前" = "Current";
+"其他账号（本机快照）" = "Other accounts (local)";
+"%@ 个可切回" = "%@ ready";
+"到点通知已开" = "Alerts on";
+"到点通知已关" = "Alerts off";
+"收起多余账号" = "Show fewer accounts";
+"还有 %@ 个账号 · 展开全部" = "%@ more · Show all";
+"移除" = "Remove";
+"从本机快照移除此账号" = "Remove this account from local snapshots";
+"%@ 到点通知" = "Alert at %@";
+"周重置时通知" = "Alert on weekly reset";
+"上次记录 %@" = "Recorded %@";
+"已恢复" = "Ready";
+"可用" = "Available";
+"冷却中" = "Cooling";
+"周耗尽 · %@" = "Weekly out · %@";
+"周耗尽" = "Weekly out";
+"受周额度限制" = "Blocked by weekly limit";
+"已重置（%@）" = "Reset (%@)";
+"%@ · %@ 重置" = "%@ · resets %@";
+"Tokei · Antigravity 额度已恢复" = "Tokei · Antigravity Quota Ready";
+"%@ 的 %@ 额度已重置，可切换账号使用。" = "%@ %@ quota has reset. Ready to switch back.";
+"额度恢复通知" = "Quota Recovery Alerts";
+"Antigravity 额度恢复通知" = "Antigravity Recovery Alerts";
+"已切走的其他账号 5h 冷却或周额度到达重置时间时弹窗提醒；仅读本机快照，不联网轮询。" = "Show an alert when another cached account finishes its 5h cooldown or weekly reset. Reads local snapshots only; never polls online.";

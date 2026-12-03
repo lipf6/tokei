@@ -524,3 +524,30 @@
 "Antigravity 额度来自本机定时快照；不同额度窗口分别记录，缺失或过期读数会跳过。历史从开始采集后逐步积累。" = "Le quota Antigravity est relevé sur cet appareil. Chaque fenêtre est enregistrée séparément ; les relevés absents ou périmés sont ignorés. L’historique se constitue au fil des relevés.";
 "显示账号" = "Afficher le compte";
 "隐藏账号" = "Masquer le compte";
+
+/* Antigravity 多账号恢复监控 */
+"当前" = "Actuel";
+"其他账号（本机快照）" = "Autres comptes (local)";
+"%@ 个可切回" = "%@ prêt(s)";
+"到点通知已开" = "Alertes activées";
+"到点通知已关" = "Alertes coupées";
+"收起多余账号" = "Réduire les comptes";
+"还有 %@ 个账号 · 展开全部" = "%@ de plus · Tout afficher";
+"移除" = "Supprimer";
+"从本机快照移除此账号" = "Supprimer ce compte des instantanés locaux";
+"%@ 到点通知" = "Alerte à %@";
+"周重置时通知" = "Alerte au renouvellement hebdo";
+"上次记录 %@" = "Enregistré à %@";
+"已恢复" = "Prêt";
+"可用" = "Disponible";
+"冷却中" = "En pause";
+"周耗尽 · %@" = "Hebdo épuisé · %@";
+"周耗尽" = "Hebdo épuisé";
+"受周额度限制" = "Limité par le quota hebdo";
+"已重置（%@）" = "Réinitialisé (%@)";
+"%@ · %@ 重置" = "%@ · réinit. %@";
+"Tokei · Antigravity 额度已恢复" = "Tokei · Quota Antigravity prêt";
+"%@ 的 %@ 额度已重置，可切换账号使用。" = "Le quota %2$@ de %1$@ est réinitialisé. Vous pouvez rebasculer.";
+"额度恢复通知" = "Alertes de reprise du quota";
+"Antigravity 额度恢复通知" = "Alertes de reprise Antigravity";
+"已切走的其他账号 5h 冷却或周额度到达重置时间时弹窗提醒；仅读本机快照，不联网轮询。" = "Affiche une alerte lorsqu'un autre compte enregistré termine son délai de 5 h ou son renouvellement hebdomadaire. Lecture locale uniquement, sans requête réseau.";
