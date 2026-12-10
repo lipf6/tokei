@@ -260,6 +260,12 @@ chmod +x ~/.tokei/tokei-sync.sh
 
 ### Unreleased
 
+### v1.0.58
+
+- 合入上游 v1.0.48 ～ v1.0.60 的 macOS 与采集器更新：新增 OpenCode Go／Go Plus 额度与测速、豆包工作会话统计与额度连接、T3 Code Antigravity 采集与新版 Hub 发现、Antigravity 新模型定价（Gemini 4 Argon／Carbon／Hydrogen／Neon）及菜单栏额度选项。
+- 合入 Claude Code 辅助模型补采与续接去重、Codex 历史账本保留、Grok Build 逐轮测速、菜单栏额度／Token 用量切换、额度轨迹缓存读数标注与「用满额度约」，以及 macOS 滚动性能与弹窗点击收起优化。
+- 保留 fork 既有能力与策略：不引入 Claude CLI 额度桥接（保持只读本地缓存），保留 Kimi OAuth／用量、喜鹊路由归集、Antigravity 多账号本机恢复监控、Codex 重置卡 1 小时刷新与 DeepSeek Harness 内嵌流测速；Windows 端保持 fork 现状。
+
 ### v1.0.57
 
 - Antigravity 支持多账号本机快照与到点恢复提醒：切号后在「其他账号（本机快照）」展示订阅类型、打码邮箱与恢复状态，按已恢复、5h 冷却倒计时、周耗尽自动排序并默认限高 2 行，支持按需展开详情或移除，不保存 OAuth token、不进入多设备同步。
