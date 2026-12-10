@@ -1,6 +1,15 @@
 /* Tokei · English。key 是中文原文，见 Tokei/Sources/Tokei/L10n.swift。 */
 /* 法、日、韩缺的词条会回退英文；新增界面文案至少补上英文（tests/test_localization.py 会检查）。 */
 
+/* OpenCode Go quota */
+"订阅额度" = "Subscription quota";
+"OpenCode Go / Go Plus 额度查询" = "OpenCode Go / Go Plus quota lookup";
+"开启后自动使用 OpenCode 的登录态或已配置的 Go 密钥查询额度。" = "When enabled, Tokei checks quota using your OpenCode session or an existing Go key configured in OpenCode.";
+"请打开已登录的 OpenCode。" = "Open OpenCode and make sure you are signed in.";
+"OpenCode Go 密钥验证失败。请检查 OpenCode 中配置的 Go 密钥。" = "OpenCode Go key verification failed. Check the Go key configured in OpenCode.";
+"此密钥无权查询 OpenCode Go 额度。请检查密钥权限和 Go 或 Go Plus 订阅状态。" = "This key cannot query OpenCode Go quota. Check the key permissions and the status of your Go or Go Plus subscription.";
+"暂时无法查询 OpenCode Go 额度。" = "OpenCode Go quota is temporarily unavailable.";
+
 " · %@ 台设备已合并" = " · %@ devices merged";
 " · 更新中" = " · Updating";
 "%@ Credits" = "%@ Credits";
@@ -127,6 +136,8 @@
 "从上次额度回满算到下次回满" = "From last quota reset to next reset";
 "价格表" = "Price table";
 "价格核对已在后台进行" = "Price verification is already running in the background";
+"已更新 %@ 个在线模型 → %@" = "Updated %@ active models → %@";
+"已更新 %@ 个在线模型，保留 %@ 个历史模型 → %@" = "Updated %@ active models, kept %@ retired models → %@";
 "已核对 %@ 个 OpenAI 官方模型价格" = "Verified official prices for %@ OpenAI models";
 "%@ 价格核对失败，保留已有价格: %@" = "%@ price verification failed; keeping existing prices: %@";
 "任务" = "Tasks";
@@ -396,6 +407,15 @@
 "本周期额度" = "This period's quota";
 "本命模型" = "Top model";
 "本地活动 · 授权后显示官方 Token、模型和成本" = "Local activity · official tokens, models and cost after authorization";
+"本次官方用量明细可能不全" = "Usage details from the latest check may be incomplete";
+"官方用量暂未更新 · 显示已保存的记录" = "Official usage not refreshed · Showing saved records";
+"额度已更新 · 该时段暂无官方用量记录" = "Quota updated · No official usage records for this period";
+"额度已更新 · 该时段用量明细暂不可用" = "Quota updated · Usage details are temporarily unavailable";
+"最近一笔 Token 明细 · %@" = "Latest token record · %@";
+"今日 Token 明细待更新" = "Today's token details are pending";
+"今日本地记录 · %@ 条消息 · %@ 次响应" = "Today's local activity · %@ messages · %@ replies";
+"%@ 次调用按客户端思考和输出阶段估算，计入推理 Token，扣除首字等待和工具执行时间。" = "%@ calls estimated from client-side thinking and output phases. Includes reasoning tokens. Excludes first-token wait and tool execution.";
+"本地活动 · 该时段用量明细暂不可用" = "Local activity · Usage details are temporarily unavailable";
 "本地缓存" = "Local cache";
 "本地记录 · %@ 条消息 · %@ 次响应" = "Local log · %@ messages · %@ responses";
 "本地验证版不自动检查，可手动检查" = "Local dev builds don't check automatically; you can check manually";
@@ -443,7 +463,8 @@
 "清除 Sub2API 密钥" = "Clear Sub2API key";
 "清除 z.ai 密钥" = "Clear z.ai key";
 "清除失败" = "Clear failed";
-"照这个用法，整个周期约" = "At this pace, the full cycle ≈";
+"用满额度约" = "At quota limit ≈";
+"按本周期已记录用量与额度比例折算，估算随模型组合和设备覆盖变化。" = "Scales recorded usage by the fraction of quota used. The estimate varies with model mix and device coverage.";
 "爆肝日" = "Marathon Day";
 "版本与更新" = "Version & updates";
 "用 VS Code 打开" = "Open in VS Code";
@@ -576,12 +597,16 @@
 "额度比例未知" = "Quota share unknown";
 "额度窗口" = "Quota window";
 "额度轨迹" = "Quota History";
+"Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。" = "Antigravity tokens and costs come from sessions on this device; quota is account-wide.";
+"Antigravity 额度来自本机定时快照；不同额度窗口分别记录，缺失或过期读数会跳过。历史从开始采集后逐步积累。" = "Antigravity quota is sampled on this device. Each quota window is recorded separately; missing or expired readings are skipped. History builds up as sampling continues.";
 "首字延迟：从发出请求到收到第一个 token 的时间" = "Time to first token: from sending the request to receiving the first token";
 "平均输出速度" = "Avg output speed";
 "平均速度" = "Avg speed";
 "平均 TTFT" = "Avg TTFT";
 "TTFT 中位数" = "Median TTFT";
 "平均响应" = "Avg response";
+"输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算" = "Total output tokens ÷ total generation time over %@ requests; requests without a first-token time use their full duration";
+"共 %@ 个有效请求。回复 token 合计 ÷ 流式时长合计。流式时长从首个 token 到结束，包含流中的思考时间。首个 token 前的等待见 TTFT。" = "Total reply tokens divided by total streaming time across %@ requests. Streaming runs from the first token to the end and includes thinking during the stream. TTFT shows the wait before the first token.";
 "首字延迟：从发出请求到收到第一个 token 的时间，%@ 个请求的中位数" = "Time to first token: from sending the request to receiving the first token, median over %@ requests";
 "平均输出速度来自 %@ 个请求" = "Average output speed over %@ requests";
 "平均输出速度来自 %@ 个请求，TTFT 中位数来自其中 %@ 个" = "Average output speed over %@ requests; median TTFT over %@ of them";
@@ -605,6 +630,21 @@
 
 /* 性能指标 */
 "仅输出" = "Output only";
+
+/* Windows 主窗口与托盘快捷面板 */
+
+// Windows 平台额度说明
+
+// Windows 旧界面词条兼容
+"日均" = "Daily avg";
+"当前时间范围内还没有检测到额度下降" = "No quota drop detected in this range yet";
+
+// Windows 原生隐私与额度
+
+
+"平均输出速度（含等待）" = "Avg output speed (incl. wait)";
+"平均速度（含等待）" = "Avg speed (incl. wait)";
+"输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度" = "Total output tokens ÷ recorded duration; of %@ requests, %@ include first-token wait, so pure generation speed is unavailable";
 "按 API 价估算；缺少完整明细时，周期首尾按 token 占比分摊" = "Estimated at API prices; cycle edges are split by token share when complete event details are unavailable";
 "这个周期约花了 %@" = "About %@ this cycle";
 "本周期已花" = "This cycle";
@@ -618,14 +658,10 @@
 /* Windows 既有界面 */
 "Grok 还没有周额度卡片：登录一次 grok.com 让 Tokei 抓到额度读数。" = "No Grok weekly quota card yet: sign in at grok.com once so Tokei can capture a quota reading.";
 "一个周额度用了多少" = "Weekly quota used";
-"当前时间范围内还没有检测到额度下降" = "No quota drop detected in this range yet";
-"日均" = "Daily avg";
 "正在读取周额度…" = "Reading weekly quota…";
 
 "有效请求的输出 token 合计 ÷ 首字后的生成总时长" = "Total output tokens from timed requests divided by total generation time after the first token";
 
-"Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。" = "Antigravity tokens and costs come from sessions on this device; quota is account-wide.";
-"Antigravity 额度来自本机定时快照；不同额度窗口分别记录，缺失或过期读数会跳过。历史从开始采集后逐步积累。" = "Antigravity quota is sampled on this device. Each quota window is recorded separately; missing or expired readings are skipped. History builds up as sampling continues.";
 "显示账号" = "Show account";
 "隐藏账号" = "Hide account";
 
@@ -655,3 +691,103 @@
 "额度恢复通知" = "Quota Recovery Alerts";
 "Antigravity 额度恢复通知" = "Antigravity Recovery Alerts";
 "已切走的其他账号 5h 冷却或周额度到达重置时间时弹窗提醒；仅读本机快照，不联网轮询。" = "Show an alert when another cached account finishes its 5h cooldown or weekly reset. Reads local snapshots only; never polls online.";
+"累计会话" = "Total conversations";
+"%@ 新建会话" = "%@ new conversations";
+"仅统计已缓存的 Agent 会话，未提供 Token 用量" = "Counts cached Agent conversations only. Token usage is not provided.";
+"当前时段额度" = "Current period quota";
+"7 天额度" = "7-day quota";
+"已用 <1%" = "Used <1%";
+"账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量" = "Account quota from Doubao; conversations from local cache. Token usage is unavailable.";
+"连接豆包工作额度" = "Connect Doubao Work quota";
+"请在豆包官网完成登录。登录状态在 Tokei 中保留，后续静默刷新；不会读取其他应用的登录凭据。" = "Sign in on the Doubao website. Tokei keeps this session for quiet refreshes and does not read other apps’ credentials.";
+"登录后点击“读取额度”" = "After signing in, click “Read quota”";
+"读取额度" = "Read quota";
+"正在读取官方额度…" = "Reading official quota…";
+"已连接，后续每 5 分钟静默刷新" = "Connected. Refreshes quietly every 5 minutes.";
+"尚未读取到额度，请确认登录后点击“读取额度”" = "Quota unavailable. Confirm you are signed in, then click “Read quota”.";
+"上次读取的额度，等待刷新" = "Last quota reading; awaiting refresh";
+"连接豆包账号查看额度" = "Connect Doubao account for quota";
+"豆包工作额度查询" = "Doubao Work quota query";
+"首次连接时登录豆包官网，登录状态在 Tokei 中保留。之后每 5 分钟静默刷新额度；登录失效时不会自动弹窗。关闭后停止查询，保留登录状态。" = "Sign in to Doubao on first connection. Tokei keeps the session and refreshes quota quietly every 5 minutes. Expired sessions never open a popup automatically. Turning this off stops queries and keeps the session.";
+"额度连接为试验功能，登录兼容性仍在验证。" = "Quota connection is experimental; login compatibility is still being verified.";
+
+/* Menu bar and tray token usage */
+"额度百分比" = "Quota percentage";
+"Token 用量" = "Token usage";
+"本周期" = "Current cycle";
+"双用量" = "Two tools";
+"单用量" = "One tool";
+"%@ 暂无用量统计" = "%@ usage unavailable";
+"%@ 约 %@ Token" = "%@ ≈ %@ tokens";
+"%@ %@ Token" = "%@ %@ tokens";
+"显示内容" = "Display content";
+"用量范围" = "Usage period";
+"用量来源" = "Usage sources";
+"双用量按顺序显示前两项，单用量显示用量最大的工具。鼠标悬停可看工具、范围和精确 Token 数；全部关闭时只留图标。" = "Two tools shows the first two selected sources; One tool shows the highest usage. Hover for the tool, period and exact token count. Turn all sources off to show only the icon.";
+"今日沿用卡片的统计范围。本周期按实际额度重置时间统计：Claude、Codex 为周周期，Grok 为周/月周期。没有匹配的周期记录时显示「—」。" = "Today follows the cards’ device scope. Current cycle follows actual quota resets: weekly for Claude and Codex, weekly or monthly for Grok. A missing matching cycle is shown as “—”.";
+"Gemini / Antigravity 的今日用量包含 Gemini CLI；本周期为 Antigravity 各周额度池的本机用量合计。" = "Today includes Gemini CLI usage. Current cycle sums local usage across Antigravity’s active weekly quota pools.";
+
+/* Multi-device sync transaction messages (SyncManager.transactionScript) */
+"同步目录不是有效的 Git 仓库" = "Sync directory is not a valid Git repository";
+"无法读取同步仓库工作树" = "Cannot read the sync repository’s working tree";
+"无法解析同步仓库工作树" = "Cannot resolve the sync repository’s working tree";
+"同步仓库 core.worktree 指向其他目录，已停止" = "The sync repository’s core.worktree points to another directory; stopped";
+"检测到上次 Tokei 遗留的 rebase，已保留现场且禁止跨进程自动 abort" = "Found a rebase left over from a previous Tokei run; left as is, and it will not be aborted automatically from another process";
+"检测到未完成的外部 rebase，已停止且未改动仓库" = "Found an unfinished external rebase; stopped without changing the repository";
+"发现格式异常的 Tokei rebase 标记，已停止" = "Found a malformed Tokei rebase marker; stopped";
+"发现遗留 rebase 标记且当前分支异常，已停止" = "Found a leftover rebase marker and an unexpected current branch; stopped";
+"检测到未完成的 %@，已停止且未改动仓库" = "Found an unfinished %@; stopped without changing the repository";
+"检测到未完成的 Git sequencer 操作，已停止且未改动仓库" = "Found an unfinished Git sequencer operation; stopped without changing the repository";
+"无法检查同步仓库的冲突状态" = "Cannot check the sync repository for conflicts";
+"同步仓库含有未解决冲突，已停止且未改动仓库" = "The sync repository has unresolved conflicts; stopped without changing the repository";
+"同步仓库处于 detached HEAD，已停止" = "The sync repository is in detached HEAD state; stopped";
+"同步仓库必须位于 main 分支，当前为 %@" = "The sync repository must be on the main branch; currently on %@";
+"同步仓库缺少 origin 远端" = "The sync repository has no origin remote";
+"拉取 origin/main 失败" = "Failed to fetch origin/main";
+"origin/main 不存在" = "origin/main does not exist";
+"无法枚举其他设备快照" = "Cannot list other devices’ snapshots";
+"无法恢复其他设备快照" = "Cannot restore other devices’ snapshots";
+"无法检查同步仓库的工作区状态" = "Cannot check the sync repository’s working tree status";
+"同步仓库包含本机快照以外的未提交改动" = "The sync repository has uncommitted changes other than this device’s snapshot";
+"无法读取本地待推送提交" = "Cannot read the local commits waiting to be pushed";
+"无法检查本地提交 %@" = "Cannot inspect local commit %@";
+"本地待推送历史包含 merge 或根提交，已停止" = "The local unpushed history contains a merge or root commit; stopped";
+"无法检查本地提交 %@ 的本机快照" = "Cannot inspect this device’s snapshot in local commit %@";
+"本地待推送提交未修改本机快照，已停止" = "A local unpushed commit does not change this device’s snapshot; stopped";
+"无法检查本地提交 %@ 的文件范围" = "Cannot inspect which files local commit %@ touches";
+"本地待推送提交修改了其他设备数据，已停止" = "A local unpushed commit changes other devices’ data; stopped";
+"无法固定快照前远端提交" = "Cannot pin the remote commit before the snapshot";
+"无法固定快照前本地提交" = "Cannot pin the local commit before the snapshot";
+"历史审计期间 HEAD 发生变化，已停止" = "HEAD changed during the history audit; stopped";
+"生成本机数据快照失败" = "Failed to generate this device’s data snapshot";
+"本机设备快照缺失或存在大小写重名文件" = "This device’s snapshot is missing, or there are files whose names differ only by case";
+"无法检查生成快照后的工作区状态" = "Cannot check the working tree status after generating the snapshot";
+"生成快照时检测到其他文件被修改" = "Other files were modified while the snapshot was being generated";
+"暂存本机快照失败" = "Failed to stage this device’s snapshot";
+"提交本机快照失败" = "Failed to commit this device’s snapshot";
+"无法检查提交后的工作区状态" = "Cannot check the working tree status after the commit";
+"提交后工作区仍有改动，已停止" = "The working tree still has changes after the commit; stopped";
+"无法写入 rebase 恢复标记" = "Cannot write the rebase recovery marker";
+"无法保存 rebase 恢复标记" = "Cannot save the rebase recovery marker";
+"无法读取 rebase 前提交" = "Cannot read the commit before the rebase";
+"无法读取 rebase 目标提交" = "Cannot read the rebase target commit";
+"rebase 未完成，已保留现场且禁止自动 abort，请人工检查同步仓库" = "The rebase did not finish; it was left as is and not aborted automatically. Check the sync repository manually";
+"本机快照无法安全 rebase 到 origin/main" = "This device’s snapshot cannot be safely rebased onto origin/main";
+"无法固定审计基线" = "Cannot pin the audit base";
+"无法固定待审计的本地提交" = "Cannot pin the local commit to audit";
+"审计后 main 分支发生变化，已停止" = "The main branch changed after the audit; stopped";
+"无法检查 push 前的工作区状态" = "Cannot check the working tree status before the push";
+"push 前工作区出现改动，已停止" = "The working tree changed before the push; stopped";
+"无法复核 push 前提交" = "Cannot re-verify the commit before the push";
+"审计后 HEAD 发生变化，已停止" = "HEAD changed after the audit; stopped";
+"push 期间 HEAD 发生变化，请检查外部 Git 操作" = "HEAD changed during the push; check for other Git activity";
+"多设备同步完成" = "Multi-device sync complete";
+"push 失败后重新拉取 origin/main 失败" = "Failed to fetch origin/main again after the push failed";
+"push 重试前 HEAD 发生变化，已停止" = "HEAD changed before the push retry; stopped";
+"远端已包含本机同步提交" = "The remote already has this device’s sync commit";
+"远端没有竞争更新，push 仍失败，请检查认证或分支权限" = "No competing update on the remote, but the push still failed; check authentication or branch permissions";
+"远端持续更新，三次同步重试均失败" = "The remote kept changing; all three sync retries failed";
+"检测到其他设备同时更新，正在重试 %@/3" = "Another device updated at the same time; retrying %@/3";
+"push 失败" = "Push failed";
+"Devin 额度缓存已过期。请打开 Devin 桌面端刷新额度。" = "Devin’s quota cache has expired. Open Devin Desktop to refresh it.";
+"照这个用法，整个周期约" = "At this pace, the full cycle ≈";

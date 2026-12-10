@@ -18,6 +18,12 @@ final class AppDelegate {
     static let kimicodeColor = kimiColor
 }
 
+enum DataLoader {
+    static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
+        fatalError("Menu bar model checks must never invoke the collector")
+    }
+}
+
 @main
 struct MenuBarQuotaSourceCheck {
     static func main() throws {
@@ -29,19 +35,89 @@ struct MenuBarQuotaSourceCheck {
         try checkDefaults()
         try checkDefaultMetricsUnchanged()
         try checkReading()
+        try checkAntigravity()
         try checkRenderable()
         try checkClaudeVisibility()
         try checkDensity()
         try checkWindowGlyphsAreDistinct()
         try checkRenderedColor()
+        try checkMenuBarAppearanceChanges()
+        try checkTokenUsage()
 
         print("menu bar quota source checks passed")
+    }
+
+    private static func checkTokenUsage() throws {
+        let ud = UserDefaults.standard
+        let keys = [MenuBarContent.defaultsKey, MenuBarTokenPeriod.defaultsKey] + MenuBarTokenSource.allCases.map(\.defaultsKey)
+        defer { keys.forEach { ud.removeObject(forKey: $0) } }
+        keys.forEach { ud.removeObject(forKey: $0) }
+        try expect(MenuBarContent.current == .quota, "existing users retain quota mode")
+        try expect(MenuBarTokenPeriod.current == .today, "token mode starts with today")
+        try expect(MenuBarTokenSource.allCases.filter(\.isEnabled) == [.claude, .codex], "default token sources")
+        ud.set("invalid", forKey: MenuBarContent.defaultsKey)
+        try expect(MenuBarContent.current == .quota, "unknown content preference falls back safely")
+        ud.set("tokens", forKey: MenuBarContent.defaultsKey)
+        ud.set("cycle", forKey: MenuBarTokenPeriod.defaultsKey)
+        try expect(MenuBarContent.current == .tokens && MenuBarTokenPeriod.current == .cycle, "preferences persist independently")
+
+        var usage = try decodeFixture(fixtureJSON)
+        usage.claude.ranges.today.in = 100
+        usage.claude.ranges.today.out = 20
+        usage.claude.ranges.today.cr = 30
+        usage.claude.ranges.today.cw = 40
+        usage.codex.ranges.today = CodexRange(in: 100, cached: 200, out: 50, reason: 40)
+        usage.codex.reserveRanges = usage.codex.ranges
+        usage.codex.reserveRanges?.today = CodexRange(in: 10, cached: 20, out: 30, reason: 25)
+        let claude = MenuBarTokenSource.claude.metric(in: usage, period: .today, detail: nil, allDevices: false)
+        let codex = MenuBarTokenSource.codex.metric(in: usage, period: .today, detail: nil, allDevices: false)
+        try expect(claude.tokens == 190, "Claude input, output, cache read and write counted once")
+        try expect(codex.tokens == 410, "Codex reserve included, reasoning never counted twice")
+        try expect(codex.accessibilitySummary.contains("Codex 今日 410 Token"), "tooltip identifies tool, period and exact count")
+        let single = MenuBarTitleRenderer.metricsForDisplay([claude, codex], density: .lowest)
+        try expect(single.first?.tokens == 410, "single token view picks the largest usage")
+        for style in MenuBarStyle.allCases {
+            let title = MenuBarTitleRenderer.render(style: style, density: .full, keepAwake: false, metrics: [claude, codex]).title.string
+            try expect(title.contains("190") && title.contains("410") && !title.contains("%"), "token rendering for \(style)")
+        }
+
+        usage.claude.q7_reset = 2000
+        let json = #"{"daily":[],"cycles":[{"tool":"claude","start":500,"end":2000,"tokens":1000,"devices":{"本机":300,"peer":700},"approx":false,"current":true}],"devices":["本机","peer"],"missing":[],"now":1000}"#
+        var detail = try JSONDecoder().decode(QuotaDetailPayload.self, from: Data(json.utf8))
+        func current(_ value: QuotaDetailPayload?, all: Bool = false, at: Int = 1000) -> MenuBarMetric {
+            MenuBarTokenSource.claude.metric(in: usage, period: .cycle, detail: value, allDevices: all, at: at)
+        }
+        try expect(current(detail).tokens == 300 && current(detail, all: true).tokens == 1000, "cycle respects local/all-device scope")
+        try expect(current(nil).value == "—" && !current(nil).accessibilitySummary.contains("已重置"), "missing cycles never masquerade as zero or quota reset")
+        try expect(current(detail, at: 2000).tokens == nil, "expired cycle cannot leak into a new period")
+        detail.cycles[0].end = 2120
+        try expect(current(detail).tokens == 300, "120-second reset jitter accepted")
+        detail.cycles[0].end = 2121
+        try expect(current(detail).tokens == nil, "different reset rejected")
+        detail.cycles[0].end = 2000
+        detail.cycles[0].approx = true
+        try expect(current(detail).value == "≈300", "approximate period counts are labeled")
+        detail.cycles[0].devices = ["peer": 1000]
+        try expect(current(detail).tokens == 0, "zero local usage remains zero")
+        detail.cycles[0].devices = [:]
+        try expect(current(detail).tokens == nil, "legacy unknown scope cannot use all-device count")
+
+        usage.antigravity = try JSONDecoder().decode(ProviderQuotaStat.self, from: Data(#"{"windows":[{"id":"antigravity-gemini-weekly","reset":2000},{"id":"antigravity-3p-weekly","reset":2500},{"id":"antigravity-gemini-5h","reset":1100}]}"#.utf8))
+        let ag = #"{"daily":[],"cycles":[{"tool":"antigravity","window_id":"antigravity-gemini-weekly","start":500,"end":2000,"tokens":100,"devices":{"本机":100},"usage_scope":"local","approx":false,"current":true},{"tool":"antigravity","window_id":"antigravity-3p-weekly","start":500,"end":2500,"tokens":200,"devices":{"本机":200},"usage_scope":"local","approx":true,"current":true},{"tool":"antigravity","window_id":"antigravity-gemini-5h","start":500,"end":1100,"tokens":9999,"devices":{"本机":9999},"approx":false,"current":true}],"devices":["本机"],"missing":[],"now":1000}"#
+        var agDetail = try JSONDecoder().decode(QuotaDetailPayload.self, from: Data(ag.utf8))
+        let agMetric = MenuBarTokenSource.antigravity.metric(in: usage, period: .cycle, detail: agDetail, allDevices: true, at: 1000)
+        try expect(agMetric.tokens == 300 && agMetric.approximate, "Antigravity sums weekly pools once, never the 5h window")
+        agDetail.cycles.remove(at: 1)
+        try expect(MenuBarTokenSource.antigravity.metric(in: usage, period: .cycle, detail: agDetail, allDevices: false, at: 1000).tokens == nil,
+                   "missing Antigravity pool cannot silently undercount the tool")
     }
 
     private static func checkSourceIdentity() throws {
         let order = MenuBarQuotaSource.allCases.map(\.rawValue)
         try expect(order == ["claude5h", "claudeWeek", "claudeFable",
-                             "codex5h", "codexWeek", "kimi5h", "kimiSubscription", "grok", "kimi"],
+                             "codex5h", "codexWeek", "kimi5h", "kimiSubscription", "grok", "kimi",
+                             "antigravityGeminiWeek", "antigravityGemini5h", "antigravityClaudeGPTWeek",
+                             "antigravityClaudeGPT5h", "antigravityArgonWeek"],
                    "quota source order changed: \(order)")
 
         // 这两个 key 已经发布过，存的本来就是这两个窗口的开关。
@@ -59,15 +135,25 @@ struct MenuBarQuotaSourceCheck {
         // 标签必须写清是哪个窗口，这是用户能分辨谁是谁的前提。
         let labels = MenuBarQuotaSource.allCases.map(\.label)
         try expect(labels == ["Claude 5h", "Claude 周", "Claude Fable",
-                              "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周"],
+                              "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周",
+                              "Antigravity Gemini 周", "Antigravity Gemini 5h", "Antigravity Claude/GPT 周",
+                              "Antigravity Claude/GPT 5h", "Antigravity Gemini 4 Argon 周"],
                    "window labels changed: \(labels)")
+
+        let antigravitySettingsLabels = MenuBarQuotaSource.allCases
+            .filter { $0.antigravityWindowID != nil }
+            .map(\.settingsLabel)
+        try expect(antigravitySettingsLabels == ["Gemini 周", "Gemini 5h", "Claude/GPT 周",
+                                                  "Claude/GPT 5h", "Gemini 4 Argon 周"],
+                   "grouped settings labels must identify every model and quota window")
 
         let defaultOn = MenuBarQuotaSource.allCases.filter(\.defaultEnabled).map(\.rawValue)
         try expect(defaultOn == ["claude5h", "codexWeek"],
                    "only the two historically-on windows may default on: \(defaultOn)")
 
         let windows = MenuBarQuotaSource.allCases.map(\.window)
-        try expect(windows == [.fiveHour, .week, .week, .fiveHour, .week, .fiveHour, nil, nil, .week],
+        try expect(windows == [.fiveHour, .week, .week, .fiveHour, .week, .fiveHour, nil, nil, .week,
+                               .week, .fiveHour, .week, .fiveHour, .week],
                    "window kinds changed")
     }
 
@@ -121,11 +207,11 @@ struct MenuBarQuotaSourceCheck {
 
         let usage = try decodeFixture(fixtureJSON)
         let used = MenuBarQuotaSource.allCases.map { $0.reading(in: usage).value }
-        try expect(used == [20, 40, 10, 88, 35, 15, 55, 25, 45], "reading mapped to the wrong field: \(used)")
+        try expect(used == [20, 40, 10, 88, 35, 15, 55, 25, 45, 17, 19, 23, 29, 31], "reading mapped to the wrong field: \(used)")
 
         // 模型里存已用百分比，状态栏显示剩余，别把 100-x 丢了。
         let metrics = MenuBarQuotaSource.metrics(in: usage)
-        try expect(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75", "55"],
+        try expect(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75", "55", "83", "81", "77", "71", "69"],
                    "remaining conversion or order wrong: \(metrics.map(\.value))")
 
         // 账号没有这个窗口 → 整项不出现。
@@ -133,7 +219,9 @@ struct MenuBarQuotaSourceCheck {
         missingFable.claude.qf = nil
         try expect(MenuBarQuotaSource.metrics(in: missingFable).map(\.kind.displayName)
                     == ["Claude 5h", "Claude 周", "Codex 5h", "Codex 周",
-                        "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周"],
+                        "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周", "Antigravity Gemini 周",
+                        "Antigravity Gemini 5h", "Antigravity Claude/GPT 周",
+                        "Antigravity Claude/GPT 5h", "Antigravity Gemini 4 Argon 周"],
                    "a nil window must drop out entirely")
 
         // 数据过期 → 照常显示上次读到的数（标记 stale，状态栏变淡），不再整项消失。
@@ -150,6 +238,53 @@ struct MenuBarQuotaSourceCheck {
             .first { $0.kind.displayName == "Codex 5h" }
         try expect(reset?.value == "—" && reset?.remaining == nil && reset?.stale == true,
                    "a window that reset since the reading shows a dash")
+    }
+
+    private static func checkAntigravity() throws {
+        let ud = UserDefaults.standard
+        let keys = MenuBarQuotaSource.allCases.map(\.defaultsKey)
+        defer { keys.forEach { ud.removeObject(forKey: $0) } }
+        keys.forEach { ud.set(false, forKey: $0) }
+        ud.set(true, forKey: MenuBarQuotaSource.codexWeek.defaultsKey)
+        let gemini = MenuBarQuotaSource.antigravityGeminiWeek
+        ud.set(true, forKey: gemini.defaultsKey)
+
+        var usage = try decodeFixture(fixtureJSON)
+        try expect(MenuBarQuotaSource.settingsSources(in: usage).contains(.antigravityArgonWeek),
+                   "keep the standalone Argon setting while the account has that window")
+        usage.antigravity.windows.removeAll { $0.id == MenuBarQuotaSource.antigravityArgonWeek.antigravityWindowID }
+        try expect(!MenuBarQuotaSource.settingsSources(in: usage).contains(.antigravityArgonWeek),
+                   "current shared pools should not show an absent standalone Argon setting")
+        let metrics = MenuBarQuotaSource.metrics(in: usage)
+        let displayed = MenuBarTitleRenderer.metricsForDisplay(metrics, density: .full)
+        try expect(displayed.map(\.kind.displayName) == ["Codex 周", "Antigravity Gemini 周"]
+            && displayed.map(\.value) == ["65", "83"], "Antigravity should fill the second slot next to Codex")
+        try expect(displayed[1].accessibilitySummary.contains("Antigravity Gemini 周")
+            && displayed[1].accessibilitySummary.contains("83%"), "status item exposes the provider and real quota")
+        for style in MenuBarStyle.allCases {
+            let title = MenuBarTitleRenderer.render(style: style, density: .full, keepAwake: false, metrics: metrics).title.string
+            try expect(title.contains("65") && title.contains("83"), "both values rendered for \(style)")
+        }
+
+        usage.antigravity.windows[0].used_pct = 100
+        try expect(MenuBarQuotaSource.metrics(in: usage).last?.remaining == 0,
+                   "exhausted Antigravity still renders as 0% remaining")
+        usage.antigravity.windows[0].usage_known = false
+        try expect(!gemini.isRenderable(in: usage) && MenuBarQuotaSource.metrics(in: usage).count == 1,
+                   "unknown Antigravity value cannot be displayed even if used_pct exists")
+        usage.antigravity.windows[0].usage_known = true
+        usage.antigravity.windows[0].used_pct = 17
+        usage.antigravity.stale = true
+        let old = MenuBarQuotaSource.metrics(in: usage).last
+        try expect(old?.value == "83" && old?.stale == true,
+                   "stale Antigravity quota keeps its last known reading")
+        usage.antigravity.stale = false
+        usage.antigravity.windows[0].reset = Int(Date().timeIntervalSince1970) - 60
+        let reset = MenuBarQuotaSource.metrics(in: usage).last
+        try expect(reset?.value == "—" && reset?.stale == true,
+                   "expired reset cannot show an old reading during the cache TTL")
+        usage.antigravity.available = false
+        try expect(!gemini.isRenderable(in: usage), "unavailable Antigravity must stay hidden")
     }
 
     private static func checkRenderable() throws {
@@ -206,7 +341,10 @@ struct MenuBarQuotaSourceCheck {
         let names = MenuBarQuotaSource.metrics(in: usage).map(\.kind.displayName)
         try expect(!names.contains { $0.hasPrefix("Claude") },
                    "showClaude=false must hide every claude window: \(names)")
-        try expect(names == ["Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周"],
+        try expect(names == ["Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周",
+                             "Antigravity Gemini 周", "Antigravity Gemini 5h",
+                             "Antigravity Claude/GPT 周", "Antigravity Claude/GPT 5h",
+                             "Antigravity Gemini 4 Argon 周"],
                    "non-claude windows must be unaffected: \(names)")
     }
 
@@ -266,6 +404,37 @@ struct MenuBarQuotaSourceCheck {
         // Fable 和 Claude 周同为周窗口、符号一样，只能靠颜色分开。
         try expect(MenuBarQuotaSource.claudeFable.nsColor != MenuBarQuotaSource.claudeWeek.nsColor,
                    "Fable needs its own color, the weekly glyph alone cannot separate them")
+    }
+
+    private static func checkMenuBarAppearanceChanges() throws {
+        let light = NSAppearance(named: .vibrantLight)!
+        let dark = NSAppearance(named: .vibrantDark)!
+        let fresh = MenuBarMetric(kind: .quota(.claude5h), value: "80", remaining: 80)
+        let stale = MenuBarMetric(kind: .quota(.codexWeek), value: "65", remaining: 65, stale: true)
+        let color = MenuBarTitleRenderer.render(
+            style: .color, density: .full, keepAwake: false, metrics: [fresh, stale]
+        ).title
+        let palm = MenuBarTitleRenderer.render(
+            style: .palm, density: .full, keepAwake: false, metrics: [stale]
+        ).title
+
+        func resolve(_ title: NSAttributedString, at index: Int, in appearance: NSAppearance) -> NSColor? {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = (title.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor)?
+                    .usingColorSpace(.sRGB)
+            }
+            return resolved
+        }
+
+        // Keep the exact attributed title across the appearance change, as the
+        // system does when the same status item moves onto a lighter material.
+        for (title, index) in [(color, 3), (palm, 0)] {
+            let day = resolve(title, at: index, in: light)
+            let night = resolve(title, at: index, in: dark)
+            try expect((day?.redComponent ?? 1) < 0.25 && (night?.redComponent ?? 0) > 0.75,
+                       "separator and stale label must adapt to the menu bar without a title refresh")
+        }
     }
 
     private static func symbolsGlyph(_ source: MenuBarQuotaSource) throws -> Data {
@@ -370,6 +539,16 @@ struct MenuBarQuotaSourceCheck {
         "p5": 15,
         "pw": 55,
         "plan": "LEVEL_INTERMEDIATE"
+      },
+      "antigravity": {
+        "available": true,
+        "windows": [
+          {"id": "antigravity-gemini-weekly", "used_pct": 17},
+          {"id": "antigravity-gemini-5h", "used_pct": 19},
+          {"id": "antigravity-3p-weekly", "used_pct": 23},
+          {"id": "antigravity-3p-5h", "used_pct": 29},
+          {"id": "antigravity-gemini-argon-weekly", "used_pct": 31}
+        ]
       },
       "hermes": {
         "ranges": {

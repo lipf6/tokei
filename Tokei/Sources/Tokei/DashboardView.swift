@@ -63,6 +63,7 @@ struct DailyCost: Codable, Identifiable {
     var g_in: Int?
     var g_out: Int?
     var g_cr: Int?
+    var g_cw: Int?
     var g_reason: Int?
     var tokens: Int = 0
     var id: String { date }
@@ -104,7 +105,7 @@ struct HeatDetailCard: View {
         (day.d_in ?? 0) + (day.d_out ?? 0) + (day.d_cr ?? 0) + (day.d_cw ?? 0) + (day.d_reason ?? 0)
     }
     private var gTokens: Int {
-        (day.g_in ?? 0) + (day.g_out ?? 0) + (day.g_cr ?? 0) + (day.g_reason ?? 0)
+        (day.g_in ?? 0) + (day.g_out ?? 0) + (day.g_cr ?? 0) + (day.g_cw ?? 0) + (day.g_reason ?? 0)
     }
     private var wTokens: Int {
         (day.w_in ?? 0) + (day.w_out ?? 0) + (day.w_cr ?? 0) + (day.w_cw ?? 0)
@@ -403,6 +404,7 @@ struct DashboardView: View {
         case "cursor": return Theme.cursor
         case "zai": return Theme.zai
         case "grok_bot": return Theme.grokBot
+        case "doubaowork": return Theme.doubaoWork
         case "grok": return Theme.grok
         case "qoder": return Theme.qoder
         case "qoderwork": return Theme.qoderwork
@@ -969,6 +971,7 @@ struct DashboardView: View {
                   g_in: (lhs.g_in ?? 0) + (rhs.g_in ?? 0),
                   g_out: (lhs.g_out ?? 0) + (rhs.g_out ?? 0),
                   g_cr: (lhs.g_cr ?? 0) + (rhs.g_cr ?? 0),
+                  g_cw: (lhs.g_cw ?? 0) + (rhs.g_cw ?? 0),
                   g_reason: (lhs.g_reason ?? 0) + (rhs.g_reason ?? 0),
                   tokens: lhs.tokens + rhs.tokens)
     }

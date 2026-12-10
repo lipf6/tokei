@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-struct SyncConfig: Codable {
+struct SyncConfig: Codable, Equatable {
     var device_id: String
     var sync_dir: String
     var auto_sync: Bool?
@@ -274,8 +274,25 @@ final class SyncManager {
         } ?? false
     }
 
+    @discardableResult
+    static func setDoubaoWorkQuotaEnabled(_ enabled: Bool) -> Bool {
+        withConfigLock {
+            var dictionary: [String: Any] = [:]
+            if FileManager.default.fileExists(atPath: configPath.path) {
+                let data = try Data(contentsOf: configPath)
+                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                dictionary = object
+            }
+            dictionary["doubaowork_quota_enabled"] = enabled
+            try writeConfigDictionary(dictionary)
+            return true
+        } ?? false
+    }
+
     private static let providerQuotaIDs: Set<String> = [
-        "cursor", "grok_bot", "zed", "sub2api", "zai", "antigravity", "devin", "minimax",
+        "cursor", "grok_bot", "zed", "sub2api", "zai", "antigravity", "devin", "minimax", "opencode_go",
     ]
     private static let providerSettingKeys: Set<String> = [
         "sub2api_base_url", "zai_region", "zai_usage_scope",
@@ -328,6 +345,10 @@ final class SyncManager {
     // MARK: - Read peers
 
     func loadPeers() -> PeerLoadReport {
+        Self.loadPeers(config: config)
+    }
+
+    static func loadPeers(config: SyncConfig?) -> PeerLoadReport {
         guard let cfg = config else {
             return PeerLoadReport(
                 peers: [],
@@ -465,9 +486,20 @@ final class SyncManager {
             mergeRanges(&u.grok.ranges, peer.usage.grok.ranges, pairs)
             u.grok.model = mergeModelName(u.grok.model, peer.usage.grok.model)
             mergeRanges(&u.grokBot.ranges, peer.usage.grokBot.ranges, pairs)
+            for pair in pairs {
+                let merged = u.doubaoWork.ranges.get(pair.dst)
+                    .merged(with: peer.usage.doubaoWork.ranges.get(pair.src))
+                u.doubaoWork.ranges.set(pair.dst, merged)
+            }
+            if let updated = peer.usage.doubaoWork.updated,
+               updated > (u.doubaoWork.updated ?? 0) {
+                u.doubaoWork.updated = updated
+                u.doubaoWork.source = peer.usage.doubaoWork.source
+            }
             if shouldReplaceProviderQuota(
                 current: u.grokBot.quota,
-                candidate: peer.usage.grokBot.quota
+                candidate: peer.usage.grokBot.quota,
+                now: now
             ) {
                 u.grokBot.quota = peer.usage.grokBot.quota
             }
@@ -489,6 +521,7 @@ final class SyncManager {
             mergeRanges(&u.workbuddyAI.ranges, peer.usage.workbuddyAI.ranges, pairs)
             mergeRanges(&u.codebuddy.ranges, peer.usage.codebuddy.ranges, pairs)
             mergeRanges(&u.deepseekHarness.ranges, peer.usage.deepseekHarness.ranges, pairs)
+            // OpenCode Go quota belongs to the local account. Merge session usage only.
             mergeRanges(&u.opencode.ranges, peer.usage.opencode.ranges, pairs)
             mergeRanges(&u.qwencode.ranges, peer.usage.qwencode.ranges, pairs)
             mergeRanges(&u.kimicode.ranges, peer.usage.kimicode.ranges, pairs)
@@ -503,7 +536,8 @@ final class SyncManager {
 
     private static func shouldReplaceProviderQuota(
         current: ProviderQuotaStat,
-        candidate: ProviderQuotaStat
+        candidate: ProviderQuotaStat,
+        now: Date
     ) -> Bool {
         let currentHasData = current.available || current.usage != nil
             || !current.windows.isEmpty || !current.details.isEmpty
@@ -511,6 +545,17 @@ final class SyncManager {
             || !candidate.windows.isEmpty || !candidate.details.isEmpty
         guard candidateHasData else { return false }
         guard currentHasData else { return true }
+
+        let epoch = Int(now.timeIntervalSince1970)
+        func hasCurrentQuota(_ quota: ProviderQuotaStat) -> Bool {
+            quota.available && quota.windows.contains {
+                $0.usage_known && $0.used_pct != nil && ($0.reset ?? Int.max) > epoch
+            }
+        }
+        let currentHasQuota = hasCurrentQuota(current)
+        let candidateHasQuota = hasCurrentQuota(candidate)
+        // A newer snapshot can contain activity statistics without a quota reading.
+        if currentHasQuota != candidateHasQuota { return candidateHasQuota }
 
         let currentUpdated = current.updated ?? 0
         let candidateUpdated = candidate.updated ?? 0
@@ -666,16 +711,16 @@ final class SyncManager {
             let originalLatencyWeight = max(d.turns ?? 0, d.sessions)
             let sourceLatencyWeight = max(s.turns ?? 0, s.sessions)
             let hadRealUsage = d.usage_available
-            d.in += s.in; d.out += s.out; d.cr += s.cr; d.reason += s.reason
+            d.in += s.in; d.out += s.out; d.cr += s.cr; d.cw += s.cw; d.reason += s.reason
             d.cost += s.cost
             d.usage_available = d.usage_available || s.usage_available
             d.usage_calls += s.usage_calls; d.usage_sessions += s.usage_sessions
             if d.usage_available {
-                d.tokens = d.in + d.out + d.cr + d.reason
+                d.tokens = d.in + d.out + d.cr + d.cw + d.reason
             } else if !hadRealUsage {
                 d.tokens += s.tokens
             }
-            d.hit = hitRate(cached: d.cr, input: d.in)
+            d.hit = hitRate(cached: d.cr, input: d.in, cacheWrite: d.cw)
             mergeTokenModels(&d.models, s.models)
             d.sessions += s.sessions
             d.turns = add(d.turns, s.turns)
@@ -1339,6 +1384,8 @@ final class SyncManager {
             environment["GIT_SSH_COMMAND"] = "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=15 -o ConnectionAttempts=2 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
             environment["GIT_SSH_VARIANT"] = "ssh"
             environment["SSH_ASKPASS_REQUIRE"] = "never"
+            environment["TOKEI_OPENCODE_GO_QUOTA"] = "0"
+            environment.removeValue(forKey: "TOKEI_OPENCODE_GO_API_KEY")
             proc.environment = environment
             do {
                 try proc.run()

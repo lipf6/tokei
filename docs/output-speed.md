@@ -8,12 +8,24 @@
 
 Codex 使用本机 rollout 的请求起点、首段思考或回复的开始时间和用量记录时间。WorkBuddy 按请求 ID 匹配首字及流式完成耗时。Pi 兼容客户端使用毫秒单位的 `duration` 和 `ttft`。MiniMax 将用量与同一调用的回复配对，优先使用 `decode_duration_ms`，有效的请求总耗时可用于计算首字延迟。工具执行后的持久化时间不作为生成耗时。
 
-例如一次请求输出 600 个 token，总耗时 12 秒，首字等待 2 秒，则平均输出速度为 600 ÷ (12 − 2) = 60 tok/s。
-
 DeepSeek Harness 同时支持独立的 `assistant/chunk` 事件和最终回复 `assistant/message.data.stream` 内的流记录。内嵌流从本次尝试的首个 `block-start` 计时到 `finish`，回复落盘和后续工具执行的耗时不计入。发生重试时，从最后一次重试开始计算首字延迟。两种记录同时存在时，同一步只统计一次。
+
+Gemini / Antigravity 卡片用有效请求的回复 Token 合计除以 Antigravity 记录的流式时长合计。每个请求从首个流式 Token 算到流结束，这段时间内的思考和停顿都计入耗时。思考 Token 单列在「推理」。请求发出到首个 Token 的等待由 TTFT 单独展示，这段等待可能包含排队、预填充和思考，日志无法逐项区分。例如一条回复有 3,066 个 Token，首个 Token 在 5.94 秒到达，随后流持续 56.98 秒，卡片速率为 53.8 tok/s。标准 Gemini CLI 会话日志缺少逐次流式计时，只参与用量统计。
+
+标准 Pi Coding Agent 的会话记录包含消息开始时间和外层记录的写入时间，没有统一的持久化首字计时字段。Tokei 使用两者之差，并在卡片与模型详情中显示「含等待」。有 `duration`、`ttft` 的兼容日志使用客户端记录的毫秒耗时，优先于外层写入时间；只有 `duration` 时仍标注含等待。
+
+Grok Build 新版从 `usage.json` 读取逐轮用量，并与同一会话的完成事件配对。只对计时完整的单模型轮次计算速率。分子为输出加推理 Token，分母为思考与输出阶段总时长。卡片标记「≈」，首字前等待与工具运行阶段不计入这部分时长。旧日志的 `model_elapsed_ms` 仍按含等待计算。Grok Bot 账单和本地活动没有可配对的生成耗时，暂缺速率。
+
+例如同一请求输出 600 Token，请求耗时 12 秒、首字等待 2 秒，生成速度为 600 ÷ (12 − 2) = 60 tok/s。即使回复延迟到第 45 秒才写入，有精确请求计时时也会使用 60 tok/s。标准日志若仅能确认整个请求用了 30 秒，展示值为 20 tok/s，并注明含等待。
+
+Pi 解析规则更新后会重读现存日志，并替换账本中对应来源的旧速率样本，Token 和费用统计保持原口径。已清理日志中未归档的首字计时无法补回。
+
+MiniMax Code 按会话、轮次和输入／输出／缓存四个 Token 桶，将每次模型调用的用量与助手回复配对。同一轮内的多次调用分别计时，工具执行间隔不参与生成耗时。Token 桶重复时，只接受落在不重叠请求时间窗口内的唯一回复；无法可靠配对的记录不计速率。旧消息缺少 Token 桶时，仅单次调用且只有一条助手回复的轮次可以回退。
+
+MiniMax 优先使用客户端记录的 `decode_duration_ms`；同时存在有效的 `request_duration_ms` 时，两者之差用于首字延迟。只有请求总耗时时，速率标注“含等待”，不推算首字延迟。早期客户端可能等工具执行完才写入助手回复，只有时间戳的多次调用记录或带工具调用的回复不计算速率；单次调用、单条无工具回复的旧记录可回退为含等待的端到端耗时。解析升级会重读现存数据库并刷新可重算的速率；Token／费用账本的高水位保持原口径，已清理的原始计时无法补回。
 
 有效样本需要至少 20 个输出 Token，计时超过 0.2 秒且不超过 30 分钟；超过 3000 tok/s 的样本会被排除。TTFT 超过 120 秒时不进入首字延迟的直方图，生成速率仍可使用有效的生成耗时。TTFT 展示直方图近似中位数；偶数样本取两项中间观测值的平均，分处不同桶时也分别估计后取平均。分桶保留约 5% 的范围，数值精度受分桶影响。
 
 参考：[Pi 消息字段](https://github.com/earendil-works/pi/blob/main/packages/ai/src/types.ts)、[Pi 会话格式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)、[oh-my-pi 毫秒计时字段](https://github.com/can1357/oh-my-pi/blob/main/packages/ai/src/types.ts)。
 
-回归检查：`tests/test_pi_rate_accuracy.py` 验证 Pi 计时优先级、单位、等待时间筛选、平均值、异常字段与缓存／账本升级；`tests/test_minimax_rate_accuracy.py` 验证 MiniMax 逐次匹配、工具间隔、首字等待筛选、重复／异常记录与缓存／账本升级；`tests/test_perf.py` 覆盖其他采集器与跨设备合并；`tests/test_metric_grid_refresh.py` 验证 Mac 原生网格动态更新；Windows 在 Vite 中打开 `/tests/metric-grid.html`，检查全部生产卡片的动态更新结果与新建视图是否一致。
+回归检查：`tests/test_pi_rate_accuracy.py` 验证 Pi 计时优先级、单位、等待时间、平均值、异常字段与缓存／账本升级；`tests/test_minimax_rate_accuracy.py` 验证 MiniMax 逐次匹配、工具间隔、等待标记、重复／异常记录与缓存／账本升级；`tests/test_perf.py` 覆盖其他采集器与跨设备合并；`tests/test_metric_grid_refresh.py` 验证 Mac 原生网格动态更新；Windows 在 Vite 中打开 `/tests/metric-grid.html`，检查全部生产卡片的动态更新结果与新建视图是否一致。

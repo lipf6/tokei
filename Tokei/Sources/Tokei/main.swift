@@ -144,9 +144,6 @@ final class Store: ObservableObject {
                 self.finishRefresh()
                 return
             }
-            self.lastRefreshDuration = Date().timeIntervalSince(startedAt)
-            self.retryCount = 0
-            self.loadError = nil
             var filteredLocal = local
             if !self.removedAntigravityAccounts.isEmpty {
                 filteredLocal.antigravity.other_accounts.removeAll { snapshot in
@@ -157,39 +154,58 @@ final class Store: ObservableObject {
                     startedAt <= removedAt
                 }
             }
-            self.localUsage = filteredLocal
-            var allDevices = filteredLocal
-            if self.syncEnabled {
-                let p: [PeerDevice]
-                if self.syncing && !self.peers.isEmpty {
-                    p = self.peers
-                } else {
-                    // 同步进行中若内存 peers 为空(如启动初期),仍从磁盘读快照,
-                    // 避免首次刷新只显示本机数据造成"暂无数据→过一会才有"的闪变
-                    let report = self.syncManager.loadPeers()
-                    p = report.peers
-                    self.peerLoadIssues = report.issues
-                }
-                self.peers = p
-                if !p.isEmpty { allDevices = SyncManager.merge(local: filteredLocal, peers: p) }
-            } else {
-                self.peers = []
-                self.peerLoadIssues = []
-            }
-            self.allDevicesUsage = allDevices
-            self.recordQuotaHistory(filteredLocal, claudeQuotaSource: allDevices)
-            self.applyDisplayMode(updateStatusTitle: false)
-            self.checkAntigravityRecoveryNotifications()
-            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-            self.lastUpdated = L("更新 %@", f.string(from: Date()))
-            (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
-            if !self.refreshPending && !self.dashboardPrewarmStarted {
-                self.dashboardPrewarmStarted = true
-                DashboardRepository.shared.load(.all, force: true)
-            }
-            self.prewarmQuotaDetailIfReady()
-            self.finishRefresh()
+            self.prepareRefreshedUsage(filteredLocal, startedAt: startedAt)
         }
+    }
+
+    private func prepareRefreshedUsage(_ local: Usage, startedAt: Date) {
+        guard syncEnabled else {
+            publishRefreshedUsage(local, allDevices: local,
+                report: PeerLoadReport(peers: [], issues: []), startedAt: startedAt)
+            return
+        }
+        let config = syncManager.config
+        // 同步中仍优先使用上一份完整的 peer 快照；首次无缓存时也会读盘。
+        let cachedReport = syncing && !peers.isEmpty
+            ? PeerLoadReport(peers: peers, issues: peerLoadIssues) : nil
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let report = cachedReport ?? SyncManager.loadPeers(config: config)
+            let allDevices = report.peers.isEmpty ? local : SyncManager.merge(local: local, peers: report.peers)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // 设置可能在后台读取期间变化，避免旧目录的快照覆盖当前范围。
+                guard self.syncEnabled, self.syncManager.config == config else {
+                    self.prepareRefreshedUsage(local, startedAt: startedAt)
+                    return
+                }
+                self.publishRefreshedUsage(local, allDevices: allDevices, report: report, startedAt: startedAt)
+            }
+        }
+    }
+
+    private func publishRefreshedUsage(
+        _ local: Usage, allDevices: Usage, report: PeerLoadReport, startedAt: Date
+    ) {
+        lastRefreshDuration = Date().timeIntervalSince(startedAt)
+        retryCount = 0
+        loadError = nil
+        localUsage = local
+        peers = report.peers
+        peerLoadIssues = report.issues
+        allDevicesUsage = allDevices
+        recordQuotaHistory(local, claudeQuotaSource: allDevices)
+        applyDisplayMode(updateStatusTitle: false)
+        checkAntigravityRecoveryNotifications()
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        lastUpdated = L("更新 %@", formatter.string(from: Date()))
+        (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+        if !refreshPending && !dashboardPrewarmStarted {
+            dashboardPrewarmStarted = true
+            DashboardRepository.shared.load(.all, force: true)
+        }
+        prewarmQuotaDetailIfReady()
+        finishRefresh()
     }
 
     private func prewarmQuotaDetailIfReady() {
@@ -274,7 +290,7 @@ final class Store: ObservableObject {
         syncManager.synchronize(snapshotCommand: snapshotCommand) { [weak self] result in
             guard let self else { return }
             self.syncing = false
-            self.syncDetail = result.output
+            self.syncDetail = L10n.syncOutput(result.output)
             if result.succeeded {
                 self.syncSucceeded = true
                 self.syncFailStreak = 0
@@ -370,6 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var anchorWindowObservers: [NSObjectProtocol] = []
     private var anchorSpaceObserver: NSObjectProtocol?
     private var lastAntigravityCheckAt = Date.distantPast
+    private var menuBarCycleObserver: AnyCancellable?
 
     // 菜单栏额度颜色（与面板对应 Theme 一致）。
     static let claudeColor = NSColor(
@@ -394,6 +411,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.updateStatusTitle()
             self?.store.refresh()
         }
+        menuBarCycleObserver = QuotaDetailRepository.shared.$payload
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard MenuBarContent.current == .tokens, MenuBarTokenPeriod.current == .cycle else { return }
+                self?.updateStatusTitle()
+            }
 
         let host = NSHostingController(rootView: PanelView(
             store: store,
@@ -422,6 +446,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         PanelView.syncGrokLiveQuotaConfigOnLaunch()
         PanelView.syncKimiLiveQuotaConfigOnLaunch()
         PanelView.syncQwenWorkQuotaConfigOnLaunch()
+        let doubaoQuotaEnabled = UserDefaults.standard.bool(forKey: DoubaoWorkQuotaBridge.defaultsKey)
+        SyncManager.setDoubaoWorkQuotaEnabled(doubaoQuotaEnabled)
+        DoubaoWorkQuotaBridge.shared.configure(enabled: doubaoQuotaEnabled)
+        NotificationCenter.default.addObserver(forName: DoubaoWorkQuotaBridge.changed,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.store.refresh()
+        }
         PanelView.syncProviderQuotaConfigOnLaunch()
         if var syncConfig = store.syncManager.config {
             let interval = SyncManager.normalizedSyncInterval(syncConfig.sync_interval)
@@ -468,6 +499,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self = self, self.popover.isShown else { return }
             if let popoverWindow = self.popover.contentViewController?.view.window,
                popoverWindow == event.window { return }
+            // Recent macOS hosts status items in a system process, so a click on our own
+            // icon also arrives here. Closing on that mouse-down makes the mouse-up in
+            // handleStatusItemClick see a closed panel and reopen it, so the icon could
+            // never hide the panel. Leave clicks on the icon to handleStatusItemClick.
+            let point = event.window?.convertPoint(toScreen: event.locationInWindow)
+                ?? event.locationInWindow
+            if let button = self.statusItem?.button,
+               PopoverAnchor.statusItem(button, contains: point) { return }
             self.popover.close()
         }
 
@@ -475,6 +514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 self?.togglePopover()
             }
+        }
+        if CommandLine.arguments.contains("--doubaowork-connect") {
+            DispatchQueue.main.async { DoubaoWorkQuotaBridge.shared.connect() }
         }
     }
 
@@ -486,57 +528,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         var fallbackIcon = false
 
         if let u = store.usage {
-            let ud = UserDefaults.standard
-            // 菜单栏额度来源与「显示卡片」独立：卡片可开，但状态栏只显示用户勾选的窗口。
-            metrics = MenuBarQuotaSource.metrics(in: u)
-            if metrics.isEmpty {
-                // 用户把额度来源全部关掉时：只保留图标，不再回退显示今日 token 总量。
-                let anyQuotaSourceOn = MenuBarQuotaSource.allCases.contains { $0.isEnabled }
-                if !anyQuotaSourceOn {
-                    fallbackIcon = true
-                } else {
-                    let showC = ud.object(forKey: "showClaude") as? Bool ?? true
-                    let showX = ud.object(forKey: "showCodex") as? Bool ?? true
-                    let showP = ud.object(forKey: "showPi") as? Bool ?? true
-                    let showW = ud.object(forKey: "showWorkBuddy") as? Bool ?? true
-                    let showWAI = ud.object(forKey: "showWorkBuddyAI") as? Bool ?? true
-                    let showCB = ud.object(forKey: "showCodeBuddy") as? Bool ?? true
-                    let showD = ud.object(forKey: "showDeepSeekHarness") as? Bool ?? true
-                    let showO = ud.object(forKey: "showOpenCode") as? Bool ?? true
-                    let showQC = ud.object(forKey: "showQwenCode") as? Bool ?? true
-                    let showQ = ud.object(forKey: "showQoderIde") as? Bool ?? false
-                    let showQW = ud.object(forKey: "showQoderWork") as? Bool ?? true
-                    let showQoderCli = ud.object(forKey: "showQoderCli") as? Bool ?? true
-                    let showQoderCliCN = ud.object(forKey: "showQoderCliCN") as? Bool ?? true
-                    let showZ = ud.object(forKey: "showZcode") as? Bool ?? true
-                    let showM = ud.object(forKey: "showMimoCode") as? Bool ?? true
-                    var total = 0
-                    if showC { let r = u.claude.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
-                    if showX {
-                        let r = u.codex.ranges.get(.today)
-                        let reserve = u.codex.reserveRanges?.get(.today) ?? CodexRange()
-                        total += r.tokens + reserve.tokens
-                    }
-                    if showP { let r = u.pi.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showW { let r = u.workbuddy.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
-                    if showWAI { let r = u.workbuddyAI.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
-                    if showCB { let r = u.codebuddy.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showD { let r = u.deepseekHarness.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showO { let r = u.opencode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showQC { let r = u.qwencode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.reason) }
-                    if showQ { let r = u.qoder.ranges.get(.today); total += Int(r.in + r.out + r.cached) }
-                    if showQW { let r = u.qoderwork.ranges.get(.today); total += r.totalTokens }
-                    if showQoderCli { let r = u.qodercli.ranges.get(.today); total += r.totalTokens }
-                    if showQoderCliCN { let r = u.qodercliCN.ranges.get(.today); total += r.totalTokens }
-                    if showZ { let r = u.zcode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showM { let r = u.mimocode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if total > 0 {
-                        metrics.append(.init(kind: .total, value: Fmt.human(total)))
-                    } else {
-                        fallbackIcon = true
-                    }
+            if MenuBarContent.current == .tokens {
+                if MenuBarTokenPeriod.current == .cycle,
+                   MenuBarTokenSource.allCases.contains(where: { $0.isEnabled }) {
+                    // 与曲线页共用缓存和 30 秒去重；不开面板也更新，不另跑扫描器。
+                    QuotaDetailRepository.shared.load()
                 }
+                metrics = MenuBarTokenSource.metrics(
+                    in: u, period: .current, detail: QuotaDetailRepository.shared.payload,
+                    allDevices: store.syncEnabled && store.showAllDevices
+                )
+            } else {
+                // Quota and token modes keep their units when data is unavailable.
+                metrics = MenuBarQuotaSource.metrics(in: u)
             }
+            fallbackIcon = metrics.isEmpty
         } else {
             metrics.append(.init(kind: .total, value: "…"))
         }
@@ -568,17 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         b.contentTintColor = nil
         fitStatusItemWidth(b)
-        var summaryParts = displayedMetrics.map { metric in
-            let name = metric.kind.displayName
-            if metric.stale && metric.remaining == nil {
-                return L("%@ 已重置，等下一次读数", name)
-            }
-            if metric.remaining != nil {
-                return metric.stale ? L("%@ 上次读到剩余 %@%%", name, metric.value)
-                                    : L("%@ 剩余 %@%%", name, metric.value)
-            }
-            return "\(name) \(metric.value)"
-        }
+        var summaryParts = displayedMetrics.map(\.accessibilitySummary)
         if store.keepAwake.active {
             summaryParts.insert(L("保持唤醒已开启"), at: 0)
         }
@@ -786,6 +782,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         stopFollowingAnchorWindow()
         popoverAnchor.close()
         statusItemController.resumeRecovery()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store.quotaHistory.flushPendingWrites()
     }
 }
 

@@ -50,12 +50,15 @@ fi
 # 不走 `--arch arm64 --arch x86_64`：那条路要完整 Xcode 的 xcbuild，
 # 只装 Command Line Tools 的机器编不了。本地只想快点验证时可设 TOKEI_ARCHS=arm64。
 ARCHS="${TOKEI_ARCHS:-arm64 x86_64}"
+BUILD_JOBS="${TOKEI_BUILD_JOBS:-2}"
+[[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "TOKEI_BUILD_JOBS 必须是正整数" >&2; exit 1; }
 for arch in $ARCHS; do
     case "$arch" in
         arm64|x86_64) ;;
         *) echo "TOKEI_ARCHS 只支持 arm64 / x86_64: $arch" >&2; exit 1 ;;
     esac
-    swift build -c release --arch "$arch"
+    # Swift Build can share Products/Release across architectures within one scratch directory.
+    swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --jobs "$BUILD_JOBS"
 done
 
 APP="Tokei.app"
@@ -68,7 +71,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 merge_arches() {
     local product="$1" output="$2" slices=() arch
     for arch in $ARCHS; do
-        slices+=("$(swift build -c release --arch "$arch" --show-bin-path)/$product")
+        slices+=("$(swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --show-bin-path)/$product")
     done
     lipo -create "${slices[@]}" -output "$output"
     for arch in $ARCHS; do
@@ -81,6 +84,7 @@ chmod 755 "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 
 # 打包 Python 脚本和配置到 Resources
 cp "$PROJ_DIR/usage.30s.py" "$APP/Contents/Resources/"
+cp "$PROJ_DIR/doubaowork-quota.js" "$APP/Contents/Resources/"
 [ -f "$PROJ_DIR/pricing.json" ] && cp "$PROJ_DIR/pricing.json" "$APP/Contents/Resources/"
 [ -f "$PROJ_DIR/pricing_overrides.json" ] && cp "$PROJ_DIR/pricing_overrides.json" "$APP/Contents/Resources/"
 [ -f "AppIcon.icns" ] && cp "AppIcon.icns" "$APP/Contents/Resources/"
@@ -211,7 +215,7 @@ INSTALL
             && SetFile -a V "$VOLUME_PATH/.fseventsd" 2>/dev/null || true
     fi
 
-    if [ -n "$VOLUME_PATH" ] && [ -f "$VOLUME_PATH/.background/bg.png" ]; then
+    if [ "${TOKEI_SKIP_DMG_STYLE:-0}" != 1 ] && [ -n "$VOLUME_PATH" ] && [ -f "$VOLUME_PATH/.background/bg.png" ]; then
         osascript <<'APPLE' || true
 tell application "Finder"
     tell disk "Tokei"

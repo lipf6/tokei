@@ -156,6 +156,7 @@ final class QuotaHistoryStore: ObservableObject {
 
     private let fileURL: URL
     private let retentionSeconds: Int
+    private let persistenceQueue = DispatchQueue(label: "tokei.quotaHistory.persistence", qos: .utility)
     private var state: QuotaHistoryState
     private let saveQueue = DispatchQueue(label: "tokei.quota-history-save")
     private var saveWorkItem: DispatchWorkItem?
@@ -193,7 +194,7 @@ final class QuotaHistoryStore: ObservableObject {
         var changed = false
 
         let retained = points.filter { $0.timestamp >= cutoff }
-        if retained != points {
+        if retained.count != points.count {
             points = retained
             changed = true
         }
@@ -311,6 +312,10 @@ final class QuotaHistoryStore: ObservableObject {
         return points.filter { $0.timestamp >= cutoff }
     }
 
+    func flushPendingWrites() {
+        persistenceQueue.sync {}
+    }
+
     private static func loadState(from fileURL: URL) -> QuotaHistoryState {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return QuotaHistoryState()
@@ -329,38 +334,29 @@ final class QuotaHistoryStore: ObservableObject {
         }
     }
 
-    // 落盘挪到后台串行队列并加 3s 防抖:合并一分钟内的多次变更,
-    // 不再每分钟在主线程做全量 JSONEncoder + 原子写。
-    private func scheduleSave() {
-        saveWorkItem?.cancel()
-        let snapshot = state
-        let item = DispatchWorkItem { [weak self] in
-            self?.writeState(snapshot)
-        }
-        saveWorkItem = item
-        saveQueue.asyncAfter(deadline: .now() + 3, execute: item)
-    }
-
-    /// 取消待执行的防抖写入,立刻把当前状态同步落盘(退出前/测试用)。
     func flushPendingSave() {
-        saveWorkItem?.cancel()
-        saveWorkItem = nil
-        let snapshot = state
-        saveQueue.sync { writeState(snapshot) }
+        flushPendingWrites()
     }
 
-    private func writeState(_ state: QuotaHistoryState) {
-        let directory = fileURL.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(state)
-            try data.write(to: fileURL, options: .atomic)
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: fileURL.path
-            )
-        } catch {
-            fputs("Tokei quota history write failed: \(error)\n", stderr)
+    private func scheduleSave() {
+        saveState()
+    }
+
+    private func saveState() {
+        // Publish points immediately and write immutable snapshots in capture order.
+        persistenceQueue.async { [fileURL, state] in
+            do {
+                try FileManager.default.createDirectory(
+                    at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                let data = try JSONEncoder().encode(state)
+                try data.write(to: fileURL, options: .atomic)
+                try? FileManager.default.setAttributes(
+                    [.posixPermissions: 0o600], ofItemAtPath: fileURL.path
+                )
+            } catch {
+                fputs("Tokei quota history write failed: \(error)\n", stderr)
+            }
         }
     }
 

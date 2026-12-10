@@ -49,6 +49,15 @@ enum MenuBarDensity: String, CaseIterable, Identifiable {
         }
     }
 
+    func label(for content: MenuBarContent) -> String {
+        guard content == .tokens else { return label }
+        switch self {
+        case .full: return L("双用量")
+        case .lowest: return L("单用量")
+        case .icon: return label
+        }
+    }
+
     static var current: MenuBarDensity {
         guard let raw = UserDefaults.standard.string(forKey: defaultsKey) else { return .full }
         return MenuBarDensity(rawValue: raw) ?? .full
@@ -73,10 +82,19 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     case kimiSubscription
     case grok
     case kimi
+    case antigravityGeminiWeek
+    case antigravityGemini5h
+    case antigravityClaudeGPTWeek
+    case antigravityClaudeGPT5h
+    case antigravityArgonWeek
 
     var id: String { rawValue }
 
     var label: String {
+        antigravityWindowID == nil ? settingsLabel : "Antigravity \(settingsLabel)"
+    }
+
+    var settingsLabel: String {
         switch self {
         case .claude5h: return "Claude 5h"
         case .claudeWeek: return L("Claude 周")
@@ -87,6 +105,11 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimiSubscription: return L("Kimi 订阅")
         case .grok: return "Grok"
         case .kimi: return L("Kimi 周")
+        case .antigravityGeminiWeek: return L("Gemini 周")
+        case .antigravityGemini5h: return "Gemini 5h"
+        case .antigravityClaudeGPTWeek: return L("Claude/GPT 周")
+        case .antigravityClaudeGPT5h: return "Claude/GPT 5h"
+        case .antigravityArgonWeek: return L("Gemini 4 Argon 周")
         }
     }
 
@@ -102,15 +125,17 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimiSubscription: return "menuBarQuotaKimiSubscription"
         case .grok: return "menuBarQuotaGrok"
         case .kimi: return "menuBarQuotaKimi"
+        case .antigravityGeminiWeek: return "menuBarQuotaAntigravityGeminiWeek"
+        case .antigravityGemini5h: return "menuBarQuotaAntigravityGemini5h"
+        case .antigravityClaudeGPTWeek: return "menuBarQuotaAntigravityClaudeGPTWeek"
+        case .antigravityClaudeGPT5h: return "menuBarQuotaAntigravityClaudeGPT5h"
+        case .antigravityArgonWeek: return "menuBarQuotaAntigravityArgonWeek"
         }
     }
 
     /// 只有历史上就默认开的两项保持默认开，其余新增窗口默认关，避免抢占状态栏。
     var defaultEnabled: Bool {
-        switch self {
-        case .claude5h, .codexWeek: return true
-        case .claudeWeek, .claudeFable, .codex5h, .kimi5h, .kimiSubscription, .grok, .kimi: return false
-        }
+        self == .claude5h || self == .codexWeek
     }
 
     var isEnabled: Bool {
@@ -123,7 +148,10 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     var visibilityDefaultsKey: String? {
         switch self {
         case .claude5h, .claudeWeek, .claudeFable: return "showClaude"
-        case .codex5h, .codexWeek, .kimi5h, .kimiSubscription, .grok, .kimi: return nil
+        case .codex5h, .codexWeek, .kimi5h, .kimiSubscription, .grok, .kimi,
+             .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek,
+             .antigravityClaudeGPT5h, .antigravityArgonWeek:
+            return nil
         }
     }
 
@@ -134,11 +162,39 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         return ud.object(forKey: key) == nil ? true : ud.bool(forKey: key)
     }
 
+    var antigravityWindowID: String? {
+        switch self {
+        case .antigravityGeminiWeek: return "antigravity-gemini-weekly"
+        case .antigravityGemini5h: return "antigravity-gemini-5h"
+        case .antigravityClaudeGPTWeek: return "antigravity-3p-weekly"
+        case .antigravityClaudeGPT5h: return "antigravity-3p-5h"
+        case .antigravityArgonWeek: return "antigravity-gemini-argon-weekly"
+        default: return nil
+        }
+    }
+
+    /// Keep the historical preference, but only offer the separate Argon
+    /// window when the local account still reports it.
+    static func settingsSources(in usage: Usage?) -> [Self] {
+        let quota = usage?.antigravity
+        let hasArgon = quota?.available == true && quota?.windows.contains {
+            $0.id == antigravityArgonWeek.antigravityWindowID
+        } == true
+        return allCases.filter { $0 != .antigravityArgonWeek || hasArgon }
+    }
+
+    private func antigravityWindow(in usage: Usage) -> ProviderQuotaWindow? {
+        guard let id = antigravityWindowID, usage.antigravity.available else { return nil }
+        return usage.antigravity.windows.first { $0.id == id && $0.usage_known }
+    }
+
     /// Grok 的窗口随数据在周/月之间变，画不出确定的符号，所以不给它符号。
     var window: MenuBarQuotaWindow? {
         switch self {
         case .claude5h, .codex5h, .kimi5h: return .fiveHour
         case .claudeWeek, .claudeFable, .codexWeek, .kimi: return .week
+        case .antigravityGemini5h, .antigravityClaudeGPT5h: return .fiveHour
+        case .antigravityGeminiWeek, .antigravityClaudeGPTWeek, .antigravityArgonWeek: return .week
         case .kimiSubscription, .grok: return nil
         }
     }
@@ -152,6 +208,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h, .kimiSubscription: return AppDelegate.kimicodeColor
         case .grok: return AppDelegate.grokColor
         case .kimi: return AppDelegate.kimiColor
+        case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
+            return MenuBarTokenSource.antigravity.nsColor
         }
     }
 
@@ -163,6 +221,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h, .kimiSubscription: return Theme.kimicode
         case .grok: return Theme.grok
         case .kimi: return Theme.kimicode
+        case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
+            return Theme.gemini
         }
     }
 
@@ -178,6 +238,11 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimiSubscription: return (usage.kimicode.pw, usage.kimicode.pw_stale)
         case .grok: return (usage.grok.pct, usage.grok.stale)
         case .kimi: return (usage.kimicode.weekly?.usedPercent, usage.kimicode.q_stale)
+        case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
+            guard let window = antigravityWindow(in: usage), let used = window.used_pct,
+                  (0...100).contains(used) else { return (nil, nil) }
+            let expired = window.reset.map { $0 <= Int(Date().timeIntervalSince1970) } ?? false
+            return (used, usage.antigravity.stale || expired)
         }
     }
 
@@ -193,6 +258,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimiSubscription: return usage.kimicode.rw
         case .grok: return usage.grok.reset
         case .kimi: return usage.kimicode.weekly?.reset_at
+        case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
+            return antigravityWindow(in: usage)?.reset
         }
     }
 
@@ -226,11 +293,13 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
 enum MenuBarMetricKind: Equatable {
     case quota(MenuBarQuotaSource)
     case total
+    case tokens(MenuBarTokenSource, MenuBarTokenPeriod)
 
     var displayName: String {
         switch self {
         case .quota(let source): return source.label
         case .total: return L("今日")
+        case .tokens(let source, let period): return "\(source.label) \(period.label)"
         }
     }
 
@@ -238,13 +307,15 @@ enum MenuBarMetricKind: Equatable {
         switch self {
         case .quota(let source): return source.window
         case .total: return nil
+        case .tokens: return nil
         }
     }
 
     var nsColor: NSColor {
         switch self {
         case .quota(let source): return source.nsColor
-        case .total: return .secondaryLabelColor
+        case .total: return .labelColor
+        case .tokens(let source, _): return source.nsColor
         }
     }
 
@@ -252,6 +323,7 @@ enum MenuBarMetricKind: Equatable {
         switch self {
         case .quota(let source): return source.themeColor
         case .total: return Theme.tSecondary
+        case .tokens(let source, _): return source.themeColor
         }
     }
 }
@@ -262,6 +334,27 @@ struct MenuBarMetric {
     var remaining: Double? = nil
     /// 过期读数：数字照常写，颜色变淡。窗口已重置时 value 为「—」、remaining 为 nil。
     var stale = false
+    var tokens: Int? = nil
+    var approximate = false
+
+    var isTokenUsage: Bool {
+        if case .tokens = kind { return true }
+        return false
+    }
+
+    var accessibilitySummary: String {
+        let name = kind.displayName
+        if isTokenUsage {
+            guard let tokens else { return L("%@ 暂无用量统计", name) }
+            return approximate ? L("%@ 约 %@ Token", name, Fmt.grouped(tokens))
+                               : L("%@ %@ Token", name, Fmt.grouped(tokens))
+        }
+        if stale && remaining == nil { return L("%@ 已重置，等下一次读数", name) }
+        if remaining != nil {
+            return stale ? L("%@ 上次读到剩余 %@%%", name, value) : L("%@ 剩余 %@%%", name, value)
+        }
+        return "\(name) \(value)"
+    }
 }
 
 enum MenuBarArtwork {
@@ -654,6 +747,7 @@ struct MenuBarPresentation {
 
 enum MenuBarTitleRenderer {
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    private static let colorSeparator = textColor(.labelColor, opacity: 0.75)
 
     static func render(style: MenuBarStyle, density: MenuBarDensity, keepAwake: Bool,
                        metrics: [MenuBarMetric], fallbackIcon: Bool = false) -> MenuBarPresentation {
@@ -679,7 +773,7 @@ enum MenuBarTitleRenderer {
                     appendSeparator(" · ", to: title,
                                     color: style == .system
                                         ? NSColor.white.withAlphaComponent(0.72)
-                                        : .secondaryLabelColor)
+                                        : colorSeparator)
                 }
                 appendValue(metric, color: style == .system ? .white : metric.kind.nsColor,
                             to: title)
@@ -720,7 +814,7 @@ enum MenuBarTitleRenderer {
             appendDecorated(metric, to: title, style: style)
         }
 
-        if fallbackIcon && visibleMetrics.isEmpty {
+        if fallbackIcon && visibleMetrics.isEmpty && leadingImage == nil {
             leadingImage = MenuBarArtwork.brand(color: nil)
         }
 
@@ -745,8 +839,9 @@ enum MenuBarTitleRenderer {
                                        : metric.kind.nsColor
         switch style {
         case .symbols:
-            appendArtwork(MenuBarArtwork.gauge(remaining: metric.remaining, color: familyColor,
-                                               window: metric.kind.window), to: title)
+            appendArtwork(metric.isTokenUsage ? tokenGlyph(color: familyColor)
+                          : MenuBarArtwork.gauge(remaining: metric.remaining, color: familyColor,
+                                                 window: metric.kind.window), to: title)
             appendSpace(to: title)
             appendValue(metric, color: .labelColor, to: title)
         case .dots:
@@ -761,22 +856,32 @@ enum MenuBarTitleRenderer {
             }
             appendSpace(to: title)
             appendValue(metric, color: .labelColor, to: title)
-        case .compact:
-            appendValue(metric, color: familyColor, to: title)
-        case .system, .color, .artistic, .palm:
-            appendValue(metric, color: familyColor, to: title)
+        case .compact, .system, .color, .artistic, .palm:
+            appendValue(metric, color: metric.kind.nsColor, to: title)
         }
     }
 
     /// 过期读数的透明度：还看得清，但一眼能和新鲜读数分开。
-    private static let staleAlpha: CGFloat = 0.45
+    private static let staleAlpha: CGFloat = 0.62
+
+    private static func textColor(_ color: NSColor, opacity: CGFloat) -> NSColor {
+        // The menu bar can use a different appearance from the app or change
+        // without rebuilding the title. Resolve semantic colors at draw time.
+        NSColor(name: nil) { appearance in
+            var resolved = color
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = (color.usingColorSpace(.sRGB) ?? color).withAlphaComponent(opacity)
+            }
+            return resolved
+        }
+    }
 
     private static func appendValue(_ metric: MenuBarMetric, color: NSColor,
                                     to title: NSMutableAttributedString) {
         title.append(NSAttributedString(string: metric.value, attributes: [
             .font: valueFont,
             .baselineOffset: 1,
-            .foregroundColor: metric.stale ? color.withAlphaComponent(staleAlpha) : color,
+            .foregroundColor: metric.stale ? textColor(color, opacity: staleAlpha) : color,
         ]))
     }
 
@@ -803,6 +908,7 @@ enum MenuBarTitleRenderer {
         case .color:
             return MenuBarArtwork.signature()
         case .symbols:
+            if metric?.isTokenUsage == true { return tokenGlyph(color: tint, size: 16) }
             return MenuBarArtwork.gauge(remaining: metric?.remaining, window: kind.window, size: 16)
         case .dots:
             return nil
@@ -828,6 +934,8 @@ enum MenuBarTitleRenderer {
     }
 
     private static func focusedMetric(in metrics: [MenuBarMetric]) -> MenuBarMetric? {
+        if let highest = metrics.filter({ $0.isTokenUsage && $0.tokens != nil })
+            .max(by: { ($0.tokens ?? 0) < ($1.tokens ?? 0) }) { return highest }
         let quotas = metrics.filter { $0.remaining != nil }
         // 单额度挑剩得最少的：先在新鲜读数里挑，别让一个过期的旧数字把它挤掉
         let fresh = quotas.filter { !$0.stale }
@@ -837,6 +945,17 @@ enum MenuBarTitleRenderer {
             return lowest
         }
         return metrics.first
+    }
+
+    static func tokenGlyph(color: NSColor, size: CGFloat = 11) -> NSImage {
+        let image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: .semibold)) ?? MenuBarArtwork.brand()
+        return NSImage(size: NSSize(width: size + 2, height: size + 2), flipped: false) { rect in
+            image.draw(in: rect)
+            color.setFill()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
     }
 
     private static func appendSpace(to title: NSMutableAttributedString) {
@@ -869,23 +988,32 @@ struct MenuBarStylePreview: View {
     var style: MenuBarStyle
     var density: MenuBarDensity
     var sources: [MenuBarQuotaSource] = [.claude5h, .codexWeek]
+    var content: MenuBarContent = .quota
+    var tokenPeriod: MenuBarTokenPeriod = .today
+    var tokenSources: [MenuBarTokenSource] = [.claude, .codex]
 
     private struct Sample: Identifiable {
-        var source: MenuBarQuotaSource
+        var kind: MenuBarMetricKind
         var value: String
-        var id: String { source.rawValue }
+        var id: String { kind.displayName }
     }
 
     /// 样本值从高到低排，最后一项就是「单额度」会挑中的那个。
     private var samples: [Sample] {
+        if content == .tokens {
+            let values = ["12.4M", "8.6M"]
+            return Array(tokenSources.prefix(2)).enumerated().map {
+                Sample(kind: .tokens($1, tokenPeriod), value: values[$0])
+            }
+        }
         let values = ["98", "85"]
         return Array(sources.prefix(values.count)).enumerated().map {
-            Sample(source: $1, value: values[$0])
+            Sample(kind: .quota($1), value: values[$0])
         }
     }
 
     private var visibleSamples: [Sample] {
-        density == .full ? samples : Array(samples.suffix(1))
+        density == .full ? samples : (content == .tokens ? Array(samples.prefix(1)) : Array(samples.suffix(1)))
     }
 
     var body: some View {
@@ -910,7 +1038,7 @@ struct MenuBarStylePreview: View {
                 }
             case .dots:
                 if density == .icon {
-                    Circle().fill(visibleSamples[0].source.themeColor).frame(width: 6, height: 6)
+                    Circle().fill(visibleSamples[0].kind.themeColor).frame(width: 6, height: 6)
                 } else {
                     ForEach(visibleSamples) { dot($0) }
                 }
@@ -972,10 +1100,9 @@ struct MenuBarStylePreview: View {
     @ViewBuilder
     private func gauge(_ sample: Sample, showValue: Bool) -> some View {
         let size: CGFloat = density == .icon ? 16 : 11
-        Image(nsImage: MenuBarArtwork.gauge(remaining: Double(sample.value),
-                                            color: sample.source.nsColor,
-                                            window: sample.source.window,
-                                            size: size))
+        Image(nsImage: content == .tokens ? MenuBarTitleRenderer.tokenGlyph(color: sample.kind.nsColor, size: size)
+              : MenuBarArtwork.gauge(remaining: Double(sample.value), color: sample.kind.nsColor,
+                                     window: sample.kind.window, size: size))
         if showValue {
             Text(sample.value).foregroundStyle(Theme.tSecondary)
         }
@@ -983,10 +1110,10 @@ struct MenuBarStylePreview: View {
 
     private func dot(_ sample: Sample) -> some View {
         HStack(spacing: 4) {
-            if sample.source.window == .fiveHour {
-                Image(nsImage: MenuBarArtwork.windowGlyph(.fiveHour, color: sample.source.nsColor))
+            if sample.kind.window == .fiveHour {
+                Image(nsImage: MenuBarArtwork.windowGlyph(.fiveHour, color: sample.kind.nsColor))
             } else {
-                Circle().fill(sample.source.themeColor).frame(width: 5, height: 5)
+                Circle().fill(sample.kind.themeColor).frame(width: 5, height: 5)
             }
             Text(sample.value).foregroundStyle(Theme.tSecondary)
         }
@@ -999,7 +1126,7 @@ struct MenuBarStylePreview: View {
         } else if style == .artistic || style == .palm {
             Text(sample.value).foregroundStyle(Theme.tSecondary)
         } else {
-            Text(sample.value).foregroundStyle(sample.source.themeColor)
+            Text(sample.value).foregroundStyle(sample.kind.themeColor)
         }
     }
 }
