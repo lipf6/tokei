@@ -260,6 +260,12 @@ chmod +x ~/.tokei/tokei-sync.sh
 
 ### Unreleased
 
+### v1.0.59
+
+- 修复仅运行 Antigravity CLI（`agy`）时 Tokei 无法获取额度的问题：仅检查已识别 `agy` 进程自身直接子进程环境以发现 CSRF 凭据，并按监听端口归属隔离多个 `agy` 实例，避免串用导致 `401`。
+- Antigravity 进程运行中若短暂拉取失败或尚未拿到凭据，自动回退展示最近一次本机缓存快照（标记过期并隐藏「当前」徽章），菜单栏不再整项消失。
+- 采集脚本新增 `--record-antigravity-credentials` 入口，支持由 `agy` hook 主动写入本机凭据缓存。
+
 ### v1.0.58
 
 - 合入上游 v1.0.48 ～ v1.0.60 的 macOS 与采集器更新：新增 OpenCode Go／Go Plus 额度与测速、豆包工作会话统计与额度连接、T3 Code Antigravity 采集与新版 Hub 发现、Antigravity 新模型定价（Gemini 4 Argon／Carbon／Hydrogen／Neon）及菜单栏额度选项。

@@ -1038,7 +1038,7 @@ struct PanelView: View {
                     providerQuotaContent(
                         quota,
                         tint: Theme.gemini,
-                        showCurrentBadge: !quota.other_accounts.isEmpty
+                        showCurrentBadge: !quota.other_accounts.isEmpty && !quota.stale
                     ) {
                         if !quota.other_accounts.isEmpty {
                             thinDivider

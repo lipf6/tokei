@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# TOKEI_COLLECTOR_REVISION=36
+# TOKEI_COLLECTOR_REVISION=37
 # <bitbar.title>AI Usage Bar</bitbar.title>
 # <bitbar.version>v0.1</bitbar.version>
 # <bitbar.author>local</bitbar.author>
@@ -10372,6 +10372,25 @@ def _antigravity_proc_env(pid):
     return {}
 
 
+def _antigravity_cli_child_pids(pid):
+    """只枚举单个已识别 Antigravity CLI 进程的直接子进程，不扫描无关进程。"""
+    if _IS_WINDOWS or not pid or int(pid) <= 0:
+        return []
+    pgrep = next((path for path in ("/usr/bin/pgrep", "/bin/pgrep")
+                  if os.path.isfile(path) and os.access(path, os.X_OK)), None)
+    if not pgrep:
+        return []
+    try:
+        result = subprocess.run(
+            [pgrep, "-P", str(int(pid))],
+            capture_output=True, text=True, timeout=1, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+    return [int(line) for line in result.stdout.splitlines() if line.strip().isdigit()]
+
+
 def _discover_antigravity_credentials(processes=None):
     """发现并缓存 Antigravity 的 CSRF Token 与服务端口。"""
     # 1. 优先读取系统环境变量 (如由 agy 子进程或当前终端环境启动)
@@ -10398,7 +10417,8 @@ def _discover_antigravity_credentials(processes=None):
                 continue
         missing_procs.append(proc)
 
-    # 3. 检查进程自身环境 (针对 cli 进程)
+    # 3. 检查进程自身环境；若为 agy CLI 进程（token 仅注入其拉起的子进程），
+    #    仅在当前已识别的 CLI 进程直接子进程中查找，不扫描系统无关进程。
     for proc in missing_procs:
         env = _antigravity_proc_env(proc.get("pid"))
         t = env.get("ANTIGRAVITY_CSRF_TOKEN")
@@ -10406,6 +10426,17 @@ def _discover_antigravity_credentials(processes=None):
         if t:
             port = _provider_integer(a.split(":")[-1]) if a and ":" in a else None
             discovered[proc["pid"]] = (t, port)
+            continue
+        if proc.get("kind") != "cli":
+            continue
+        for child_pid in _antigravity_cli_child_pids(proc.get("pid")):
+            child_env = _antigravity_proc_env(child_pid)
+            t = child_env.get("ANTIGRAVITY_CSRF_TOKEN")
+            a = child_env.get("ANTIGRAVITY_LS_ADDRESS")
+            if t:
+                port = _provider_integer(a.split(":")[-1]) if a and ":" in a else None
+                discovered[proc["pid"]] = (t, port)
+                break
 
     return discovered
 
@@ -10529,7 +10560,7 @@ def _antigravity_merge_daemon_processes(processes, daemons):
 
 
 def _antigravity_attach_credentials(processes, discovered):
-    """把发现的 token 挂到进程上;LS 端口已经没了的旧 token 直接丢弃。"""
+    """把发现的 token 挂到进程上;LS 端口已经没了或归属其他进程的旧 token 直接丢弃。"""
     candidates = {}
     for proc in processes:
         token, port = discovered.get(proc["pid"], discovered.get(0, (None, None)))
@@ -10541,14 +10572,20 @@ def _antigravity_attach_credentials(processes, discovered):
             if proc.get("ports") is None:
                 proc["ports"] = _antigravity_listening_ports(proc["pid"])
         live_ports = set()
+        port_owners = {}
         for proc in processes:
-            live_ports.update(proc.get("ports") or [])
+            for listen_port in proc.get("ports") or []:
+                live_ports.add(listen_port)
+                port_owners.setdefault(listen_port, set()).add(proc["pid"])
         for proc in processes:
             token, port = candidates.get(proc["pid"], (None, None))
             if not token:
                 continue
             stale = bool(port) and port not in live_ports and not _antigravity_port_open(port)
             if stale:
+                continue
+            owners = port_owners.get(port) if port else None
+            if owners and proc["pid"] not in owners:
                 continue
             proc["csrf_token"] = token
             if port:
@@ -10559,6 +10596,56 @@ def _antigravity_attach_credentials(processes, discovered):
             saved[str(proc["pid"])] = {
                 "token": proc["csrf_token"], "port": proc.get("ls_port")}
     return saved
+
+
+def record_antigravity_credentials(env=None):
+    """将当前环境（如 agy SessionStart/PreToolUse hook）中的 Antigravity CLI 凭据写入本机缓存。"""
+    source = os.environ if env is None else env
+    token = str(source.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
+    if not token:
+        return False
+    addr = str(source.get("ANTIGRAVITY_LS_ADDRESS") or "").strip()
+    port = _provider_integer(addr.split(":")[-1]) if addr and ":" in addr else None
+    target_pid = None
+    if port and 0 < port <= 65535:
+        try:
+            output = _windows_powershell(
+                "Get-CimInstance Win32_Process | Where-Object CommandLine | "
+                "ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }"
+            ) if _IS_WINDOWS else subprocess.run(
+                ["/bin/ps", "-ax", "-o", "pid=,command="],
+                capture_output=True, text=True, timeout=2, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            output = ""
+        for proc in _antigravity_process_infos(output):
+            if proc.get("kind") != "cli":
+                continue
+            if port in _antigravity_listening_ports(proc["pid"]):
+                target_pid = proc["pid"]
+                break
+    if target_pid is None and not _IS_WINDOWS:
+        ppid = os.getppid()
+        if ppid and ppid > 1 and _antigravity_pid_alive(ppid):
+            target_pid = ppid
+    if target_pid is None:
+        return False
+    root = _load_json(ANTIGRAVITY_CREDENTIALS_CACHE, {})
+    existing = root.get("credentials") if isinstance(root, dict) and isinstance(root.get("credentials"), dict) else {}
+    credentials = {
+        pid_str: entry for pid_str, entry in existing.items()
+        if isinstance(entry, dict) and entry.get("token") and _antigravity_pid_alive(pid_str)
+    }
+    credentials[str(target_pid)] = {"token": token, "port": port}
+    try:
+        _atomic_write_json(ANTIGRAVITY_CREDENTIALS_CACHE, {
+            "credentials": credentials,
+            "updated": int(datetime.now().timestamp()),
+        })
+        if not _IS_WINDOWS:
+            os.chmod(ANTIGRAVITY_CREDENTIALS_CACHE, 0o600)
+        return True
+    except OSError:
+        return False
 
 
 def _antigravity_drop_credentials(pid):
@@ -11015,7 +11102,8 @@ def fetch_antigravity_quota(force=False):
         "ideVersion": "unknown", "locale": "en",
     }}
     last_error = None
-    for process in _antigravity_running_processes():
+    processes = _antigravity_running_processes()
+    for process in processes:
         endpoints = _antigravity_endpoints(process)
         if not endpoints:
             continue
@@ -11078,6 +11166,15 @@ def fetch_antigravity_quota(force=False):
             fallback["other_accounts"] = _antigravity_other_accounts(
                 fallback.get("account"), quota_available=True)
             return fallback
+    if processes:
+        # 运行中的 IDE/CLI 重启换 PID 或刚启动尚未拿到 CSRF 时，marker 会变化；
+        # 回退到最近一次成功的本机快照（标记 stale），保持菜单栏与卡片降级一致。
+        latest_fallback = _latest_cached_provider_quota(
+            "antigravity", max_age=None, stale=True)
+        if isinstance(latest_fallback, dict) and latest_fallback.get("available") and latest_fallback.get("windows"):
+            latest_fallback["other_accounts"] = _antigravity_other_accounts(
+                latest_fallback.get("account"), quota_available=True)
+            return latest_fallback
     if last_error:
         raise last_error
     others = _antigravity_other_accounts(None, quota_available=False)
@@ -23427,6 +23524,10 @@ if __name__ == "__main__":
         removed = remove_antigravity_account(account)
         print(json.dumps({"ok": removed, "account": account.strip()}, ensure_ascii=False))
         sys.exit(0 if removed else 1)
+    elif "--record-antigravity-credentials" in sys.argv:
+        recorded = record_antigravity_credentials()
+        print(json.dumps({"ok": recorded}, ensure_ascii=False))
+        sys.exit(0 if recorded else 1)
     elif "--projects" in sys.argv:
         projects()
     elif "--wrapped" in sys.argv:
