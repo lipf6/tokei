@@ -261,6 +261,11 @@ chmod +x ~/.tokei/tokei-sync.sh
 
 ### Unreleased
 
+### v1.0.61
+
+- 修复 Tokei 从 `agy` 会话拉起后继承过期 `ANTIGRAVITY_CSRF_TOKEN` / `ANTIGRAVITY_LS_ADDRESS` 环境变量，导致短路 Antigravity 凭据发现、清空存活 `agy` 缓存并使菜单栏额度持续显示过期变灰的问题。
+- 优化多进程 Antigravity 额度探测：优先请求已带有效凭据的进程，且不再因前置进程命中过期缓存而提前中断对其他存活进程的实时查询。
+
 ### v1.0.60
 
 - 修复 OpenAI 官方定价表解析在遇到 Fast / Ultrafast 档位时覆盖 Standard 单价的问题，并拒绝同节重复报价；同时统一多设备同步下的版本化 GPT 模型 ID，避免不同价格目录导致同一模型拆行。

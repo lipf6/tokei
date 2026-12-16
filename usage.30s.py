@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# TOKEI_COLLECTOR_REVISION=37
+# TOKEI_COLLECTOR_REVISION=38
 # <bitbar.title>AI Usage Bar</bitbar.title>
 # <bitbar.version>v0.1</bitbar.version>
 # <bitbar.author>local</bitbar.author>
@@ -10407,14 +10407,7 @@ def _antigravity_cli_child_pids(pid):
 
 def _discover_antigravity_credentials(processes=None):
     """发现并缓存 Antigravity 的 CSRF Token 与服务端口。"""
-    # 1. 优先读取系统环境变量 (如由 agy 子进程或当前终端环境启动)
-    token = os.environ.get("ANTIGRAVITY_CSRF_TOKEN")
-    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS")
-    if token:
-        port = _provider_integer(addr.split(":")[-1]) if addr and ":" in addr else None
-        return {p["pid"]: (token, port) for p in (processes or [])} or {0: (token, port)}
-
-    # 2. 读取持久化凭据缓存
+    # 1. 读取持久化凭据缓存
     cached_root = _load_json(ANTIGRAVITY_CREDENTIALS_CACHE, {})
     cached_creds = cached_root.get("credentials") if isinstance(cached_root, dict) and isinstance(cached_root.get("credentials"), dict) else {}
 
@@ -10431,7 +10424,7 @@ def _discover_antigravity_credentials(processes=None):
                 continue
         missing_procs.append(proc)
 
-    # 3. 检查进程自身环境；若为 agy CLI 进程（token 仅注入其拉起的子进程），
+    # 2. 检查进程自身环境；若为 agy CLI 进程（token 仅注入其拉起的子进程），
     #    仅在当前已识别的 CLI 进程直接子进程中查找，不扫描系统无关进程。
     for proc in missing_procs:
         env = _antigravity_proc_env(proc.get("pid"))
@@ -10451,6 +10444,20 @@ def _discover_antigravity_credentials(processes=None):
                 port = _provider_integer(a.split(":")[-1]) if a and ":" in a else None
                 discovered[proc["pid"]] = (t, port)
                 break
+
+    # 3. 当前进程环境变量仅作未命中进程的兜底，不能短路缓存与进程扫描：
+    #    GUI 应用若由旧 agy 会话拉起，会永久继承已退出会话的过期 token/端口。
+    token = os.environ.get("ANTIGRAVITY_CSRF_TOKEN")
+    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS")
+    if token:
+        port = _provider_integer(addr.split(":")[-1]) if addr and ":" in addr else None
+        if not processes:
+            discovered[0] = (token, port)
+        else:
+            for proc in processes:
+                if proc.get("csrf_token") or proc["pid"] in discovered:
+                    continue
+                discovered[proc["pid"]] = (token, port)
 
     return discovered
 
@@ -11116,7 +11123,11 @@ def fetch_antigravity_quota(force=False):
         "ideVersion": "unknown", "locale": "en",
     }}
     last_error = None
-    processes = _antigravity_running_processes()
+    first_fallback = None
+    processes = sorted(
+        _antigravity_running_processes(),
+        key=lambda proc: 0 if proc.get("csrf_token") else 1,
+    )
     for process in processes:
         endpoints = _antigravity_endpoints(process)
         if not endpoints:
@@ -11176,10 +11187,12 @@ def fetch_antigravity_quota(force=False):
                 last_error = process_error
         fallback = _cached_provider_quota(
             "antigravity", marker, _PROVIDER_QUOTA_FALLBACK_TTL, stale=True)
-        if fallback:
+        if fallback and first_fallback is None:
             fallback["other_accounts"] = _antigravity_other_accounts(
                 fallback.get("account"), quota_available=True)
-            return fallback
+            first_fallback = fallback
+    if first_fallback:
+        return first_fallback
     if processes:
         # 运行中的 IDE/CLI 重启换 PID 或刚启动尚未拿到 CSRF 时，marker 会变化；
         # 回退到最近一次成功的本机快照（标记 stale），保持菜单栏与卡片降级一致。

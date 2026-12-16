@@ -812,6 +812,10 @@ final class DataLoader {
         environment.removeValue(forKey: "TOKEI_OPENCODE_GO_QUOTA")
         environment.removeValue(forKey: "TOKEI_OPENCODE_GO_REQUIRES_OVERRIDE")
         environment.removeValue(forKey: "TOKEI_PROVIDER_KEYS_STDIN")
+        // 常驻菜单栏 App 若从终端/agy 会话拉起，会继承已退出会话的死 token 与端口；
+        // 清理后由采集器只从当前存活进程、daemon 文件与凭据缓存发现。
+        environment.removeValue(forKey: "ANTIGRAVITY_CSRF_TOKEN")
+        environment.removeValue(forKey: "ANTIGRAVITY_LS_ADDRESS")
         if !openCodeGoLookup {
             environment["TOKEI_OPENCODE_GO_QUOTA"] = "0"
         }
