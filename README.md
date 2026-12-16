@@ -82,6 +82,7 @@ Tokei 是一款 **macOS 菜单栏应用**，实时追踪 20+ 款 AI 编程工具
 
 ### 时间维度
 - 今天 / 昨天 / 本周 / 上周 / 本月 / 今年
+- macOS：点时间选项旁的日历，自选起止日期（含首尾两天），查看本机账本中的工具用量、成本、每日趋势和模型排行。
 - 随时切换，对比不同时段用量趋势
 
 ### 项目追踪
@@ -204,7 +205,7 @@ chmod +x ~/.tokei/tokei-sync.sh
 |------|----------|
 | Claude Code | `~/.claude/projects/<proj>/<session>.jsonl` |
 | Codex CLI | `~/.codex/sessions/YYYY/MM/DD/*.jsonl` |
-| Gemini / Antigravity CLI | `~/.gemini/antigravity-cli/conversations/*.db` + `~/.gemini/gemini-cli/conversations/*.json` |
+| Gemini / Antigravity CLI | `~/.gemini/antigravity-cli/conversations/*.db`、`~/.gemini/gemini-cli/conversations/*.json`、`${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/antigravity-acp/conversations/*.db`、Orca 应用数据目录下的 `agy-sessions/*/conversations/*.db` |
 | Cursor | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` 登录态 + Cursor usage summary / usage-events API（卡片默认关闭） |
 | Zed | `~/.config/zed/settings.json` + Zed Keychain 登录态 + Cloud API（卡片默认关闭） |
 | Sub2API | macOS Keychain API Key + 自定义 Base URL 的 `/v1/usage`（卡片默认关闭） |
@@ -259,6 +260,14 @@ chmod +x ~/.tokei/tokei-sync.sh
 ## 更新日志
 
 ### Unreleased
+
+### v1.0.60
+
+- 修复 OpenAI 官方定价表解析在遇到 Fast / Ultrafast 档位时覆盖 Standard 单价的问题，并拒绝同节重复报价；同时统一多设备同步下的版本化 GPT 模型 ID，避免不同价格目录导致同一模型拆行。
+- 修复 Antigravity 流式输出速度（tok/s）漏算思考 token 的问题，使分子与含思考时长的流式耗时一致；补充发现通过 Orca 使用 Antigravity 产生的本地会话。
+- 修复 macOS 启动自动核价时绕过 `auto_pricing_enabled` / `TOKEI_AUTO_PRICING` 关闭开关的问题。
+- 新增 macOS 自定义起止日期查询（含首尾两天）：在主页时间栏和数据面板顶部点击日历入口，按本机日账本查看工具用量、成本、每日趋势与模型排行。
+- 新增 macOS 额度轨迹交互导航：支持在 7 天快照范围内双指按指针位置缩放、横滑/拖拽平移、按钮微调以及双击恢复最近 24 小时。
 
 ### v1.0.59
 

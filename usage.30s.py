@@ -914,7 +914,7 @@ def _known_id_or_raw(model: str):
 
 
 def _model_identity_id(model: str):
-    """Resolve only exact catalog identities; never guess an unknown model family."""
+    """Keep model identity independent of fallback pricing."""
     s = (model or "").strip()
     if not s or s.lower() == "<synthetic>":
         return None
@@ -930,6 +930,9 @@ def _model_identity_id(model: str):
         slug = entry.get("canonical_slug")
         if isinstance(slug, str) and _normalize(slug) == norm:
             return model_id
+    # Sync compares model_id across devices. A new GPT version can predate its price entry.
+    if norm and re.fullmatch(r"openai/gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+)*", norm):
+        return norm
     return s
 
 
@@ -6180,14 +6183,13 @@ def _codex_quota_values(limits, now_epoch=None, consumed=None):
 #   assistant 行 type=="gemini",tokens={input,output,cached,thoughts,total}
 # - Antigravity CLI: ~/.gemini/antigravity-cli/conversations/<uuid>.db
 # - T3 Code ACP: <T3 home>/userdata/providers/antigravity/<profile>/antigravity-acp/conversations/<uuid>.db
+# - Orca: <Orca app data>/agy-sessions/<profile>/conversations/<uuid>.db
 #   gen_metadata 表存储 protobuf 逐步生成指标(包含 input, output, cached, thoughts, model, start_time)
-def _t3_antigravity_db_files():
-    home = _expand_path(os.environ.get("T3CODE_HOME")) or os.path.join(HOME, ".t3")
-    providers = os.path.join(os.path.realpath(home), "userdata", "providers", "antigravity")
-    if os.path.normcase(os.path.realpath(providers)) != os.path.normcase(providers):
+def _antigravity_profile_db_files(profiles, *subdirs):
+    if os.path.normcase(os.path.realpath(profiles)) != os.path.normcase(profiles):
         return
-    for profile in glob.iglob(os.path.join(glob.escape(providers), "*")):
-        conversations = os.path.join(profile, "antigravity-acp", "conversations")
+    for profile in glob.iglob(os.path.join(glob.escape(profiles), "*")):
+        conversations = os.path.join(profile, *subdirs, "conversations")
         if os.path.normcase(os.path.realpath(conversations)) != os.path.normcase(conversations):
             continue
         # Profile discovery only reads the provider's direct SQLite files.
@@ -6197,7 +6199,17 @@ def _t3_antigravity_db_files():
 
 
 def _gemini_session_files():
-    files = list(_t3_antigravity_db_files())
+    t3_home = _expand_path(os.environ.get("T3CODE_HOME")) or os.path.join(HOME, ".t3")
+    t3_profiles = os.path.join(os.path.realpath(t3_home), "userdata", "providers", "antigravity")
+    files = list(_antigravity_profile_db_files(t3_profiles, "antigravity-acp"))
+    if _IS_WINDOWS:
+        app_data = APPDATA
+    elif _IS_LINUX:
+        app_data = _linux_xdg_path("XDG_CONFIG_HOME")
+    else:
+        app_data = os.path.join(HOME, "Library", "Application Support")
+    orca_profiles = os.path.join(os.path.realpath(app_data), "orca", "agy-sessions")
+    files.extend(_antigravity_profile_db_files(orca_profiles))
     roots = _path_candidates("TOKEI_GEMINI_DIR", GEMINI_DIR, *GEMINI_DIRS)
     patterns = []
     for root in roots:
@@ -6663,7 +6675,9 @@ def scan_gemini(bounds, cache):
             live_sessions.setdefault(day_key, set()).add(sid)
             timing = event.get("timing")
             if timing:
-                _perf_add(day.setdefault("perf", {}), model, out, timing[1], timing[0])
+                # 流式时长含思考，分子只算回复会让「想得越多看起来越慢」。
+                # The stream clock covers thinking, so the numerator must too.
+                _perf_add(day.setdefault("perf", {}), model, out + thoughts, timing[1], timing[0])
             day["in"] += inp; day["out"] += out; day["cached"] += cached
             day["thoughts"] += thoughts; day["cost"] += cost
             day["hours"][dt.hour] += inp + out + thoughts
@@ -13686,7 +13700,11 @@ def _model_merge_key(model):
     s = (model or "").strip().lower()
     if not s or s == "unknown" or s.startswith("group/"):
         return s
-    return s.rsplit("/", 1)[-1].replace(".", "-")
+    provider, _, name = s.rpartition("/")
+    if re.match(r"gpt-\d", name):
+        # 裸 GPT 名归到 OpenAI，显式指定的其他供应商各自保留。
+        return (provider or "openai") + "/" + name.replace(".", "-")
+    return name.replace(".", "-")
 
 
 def _model_merge_representatives(models):
@@ -20630,10 +20648,12 @@ def _update_catalog_prices():
 
 def _parse_openai_prices(markdown):
     """只读取官方 Standard 表，避免混入 Batch / Fast 的折扣或倍数。"""
-    start = markdown.find("### Standard pricing data")
-    end = markdown.find("### Batch pricing data", start)
-    if start < 0 or end < 0:
+    # Tier order changes. Only accept tables before the next Markdown heading.
+    section = re.search(r"(?m)^### Standard pricing data[ \t]*\r?$", markdown)
+    boundary = re.compile(r"(?m)^#{1,6}[ \t]+").search(markdown, section.end()) if section else None
+    if not boundary:
         raise ValueError("OpenAI Standard pricing section not found")
+    start, end = section.start(), boundary.start()
     if not re.search(r"Prices per (?:1M|1,000,000) tokens", markdown[:start], re.IGNORECASE):
         raise ValueError("OpenAI pricing unit is not per million tokens")
     threshold_match = re.search(r"Short context:\s*≤\s*([\d.]+)\s*([KM]?)\s+input tokens", markdown)
@@ -20686,7 +20706,10 @@ def _parse_openai_prices(markdown):
                 "threshold": threshold, "in": dollars(values["longcontextinput"]), "out": long_out,
                 "cache_read": long_cache,
             }
-        models["openai/" + model[1]] = price
+        key = "openai/" + model[1]
+        if key in models:
+            raise ValueError("Duplicate OpenAI Standard price")
+        models[key] = price
     if len(models) < 3:
         raise ValueError("OpenAI pricing table is incomplete")
     return models
@@ -21042,6 +21065,39 @@ def update_unknown():
     result = {"status": "ok", "count": len(added), "added": added}
     print(json.dumps(result, ensure_ascii=False))
     return 0
+
+
+def build_date_range(start, end):
+    """Read local ledger days, including both dates, without rerunning scanners."""
+    start, end = date.fromisoformat(start).isoformat(), date.fromisoformat(end).isoformat()
+    if start > end:
+        raise ValueError("Start date is after end date")
+    tools, models, daily = {}, {}, {}
+
+    def add(rows, name, usage, tokens):
+        row = rows.setdefault(name, {"tokens": 0, "cost": 0.0, "cost_cny": 0.0})
+        row["tokens"] += tokens
+        for field in ("cost", "cost_cny"):
+            row[field] += usage.get(field, 0) or 0
+        return row
+
+    for tool, days in _load_ledger()["tools"].items():
+        for key, day in days.items():
+            if not start <= key <= end:
+                continue
+            tokens = _ledger_token_sum(day, tool)
+            if not tokens and not day.get("cost") and not day.get("cost_cny"):
+                continue
+            daily[key] = daily.get(key, 0) + tokens
+            row = add(tools, tool, day, tokens)
+            # cached is part of input; cr and cw are separate ledger buckets.
+            cached = day.get("cached", 0)
+            row["input"] = row.get("input", 0) + day.get("in", 0) - cached
+            row["cache"] = row.get("cache", 0) + cached + day.get("cr", 0) + day.get("cw", 0)
+            row["reason"] = row.get("reason", 0) + day.get("reason", 0) + day.get("thoughts", 0)
+            for model, usage in (day.get("models") or {}).items():
+                add(models, nice_model(model), usage, _ledger_token_sum(usage, tool))
+    return {"tools": tools, "models": models, "daily": daily}
 
 
 def _arg_period(default="all"):
@@ -23510,7 +23566,14 @@ if __name__ == "__main__":
         sys.exit(update_unknown())
     if "--import-grok-bot-usage" in sys.argv:
         sys.exit(import_grok_bot_export())
-    if "--dashboard" in sys.argv:
+    if "--date-range" in sys.argv:
+        index = sys.argv.index("--date-range")
+        try:
+            start, end = sys.argv[index + 1:index + 3]
+            print(json.dumps(build_date_range(start, end), ensure_ascii=False))
+        except ValueError as error:
+            sys.exit(f"--date-range YYYY-MM-DD YYYY-MM-DD: {error}")
+    elif "--dashboard" in sys.argv:
         dashboard()
     elif "--quota-detail" in sys.argv:
         quota_detail()

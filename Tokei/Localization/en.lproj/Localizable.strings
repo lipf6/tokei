@@ -358,6 +358,10 @@
 "无限期" = "No expiry";
 "日均成本" = "Daily avg cost";
 "日期" = "Date";
+"自定义日期" = "Custom dates";
+"开始日期" = "Start date";
+"结束日期" = "End date";
+"本机账本 · 含起止两天，今日数据最多延迟 10 分钟" = "Local ledger · Both dates included. Today’s usage may lag by up to 10 minutes.";
 "日限额" = "Daily limit";
 "日额度" = "Daily quota";
 "旧版日志未保存真实用量，当前仅展示上下文与执行指标。" = "Legacy logs did not store actual usage; showing context and execution metrics only.";
@@ -791,3 +795,14 @@
 "push 失败" = "Push failed";
 "Devin 额度缓存已过期。请打开 Devin 桌面端刷新额度。" = "Devin’s quota cache has expired. Open Devin Desktop to refresh it.";
 "照这个用法，整个周期约" = "At this pace, the full cycle ≈";
+
+/* Quota chart navigation */
+"放大" = "Zoom in";
+"缩小" = "Zoom out";
+"重置视图" = "Reset";
+"双指开合缩放，横滑或拖动平移，双击恢复最近 24 小时" = "Pinch to zoom, swipe horizontally or drag to pan, double-click for the last 24 hours";
+"向前平移" = "Earlier";
+"向后平移" = "Later";
+"自定" = "Custom";
+"区间末 · %@" = "End · %@";
+"所选时间段没有额度记录" = "No quota samples in this interval";
