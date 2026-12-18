@@ -1384,6 +1384,68 @@ class ProviderQuotaTests(unittest.TestCase):
             ("http", 63042, "daemon-token", True),
         ])
 
+    def test_antigravity_cli_daemon_file_matches_cli_process_and_keeps_token_in_memory(self):
+        self.assertIn(
+            os.path.join(USAGE.HOME, ".gemini", "antigravity-cli", "daemon"),
+            USAGE.ANTIGRAVITY_DAEMON_DIRS,
+        )
+        output = ("5321 /Users/tester/.local/bin/agy\n"
+                  "5322 /usr/bin/unrelated-local-service\n"
+                  "5323 /Applications/Antigravity.app/Contents/Resources/bin/language_server\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.isolate_cache(Path(tmp))
+            daemon = Path(tmp, "daemon")
+            daemon.mkdir()
+            Path(daemon, "cli_61149.json").write_text(json.dumps({
+                "pid": 5321, "httpsPort": 0, "httpPort": 61149,
+                "lsVersion": "1.6.0", "csrfToken": "cli-daemon-token",
+                "subclientType": "cli",
+            }), encoding="utf-8")
+            Path(daemon, "cli_61150.json").write_text(json.dumps({
+                "pid": 5322, "httpsPort": 0, "httpPort": 61150,
+                "csrfToken": "unrelated-cli-fixture", "subclientType": "cli",
+            }), encoding="utf-8")
+            Path(daemon, "cli_61151.json").write_text(json.dumps({
+                "pid": 5323, "httpsPort": 0, "httpPort": 61151,
+                "csrfToken": "ide-mismatch-fixture", "subclientType": "cli",
+            }), encoding="utf-8")
+            with mock.patch.object(USAGE, "ANTIGRAVITY_DAEMON_DIRS", (str(daemon),)), \
+                    mock.patch.object(USAGE, "_IS_WINDOWS", False), \
+                    mock.patch.object(USAGE.subprocess, "run", return_value=mock.Mock(stdout=output)), \
+                    mock.patch.object(USAGE, "_antigravity_pid_alive", return_value=True), \
+                    mock.patch.object(USAGE, "_antigravity_listening_ports",
+                                      return_value=[61149, 61150, 61151]), \
+                    mock.patch.object(USAGE, "_discover_antigravity_credentials") as legacy:
+                processes = USAGE._antigravity_running_processes()
+                self.assertEqual([proc["pid"] for proc in processes], [5321])
+                endpoints = USAGE._antigravity_endpoints(processes[0])
+            legacy.assert_not_called()
+            saved = json.loads(Path(USAGE.ANTIGRAVITY_CREDENTIALS_CACHE).read_text())
+            self.assertEqual(saved["credentials"], {})
+
+        self.assertEqual(endpoints, [("http", 61149, "cli-daemon-token", True)])
+
+    def test_antigravity_cli_daemon_file_ignores_dead_pid_or_unlisted_port(self):
+        output = "5321 /Users/tester/.local/bin/agy\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            self.isolate_cache(Path(tmp))
+            daemon = Path(tmp, "daemon")
+            daemon.mkdir()
+            Path(daemon, "cli_61149.json").write_text(json.dumps({
+                "pid": 5321, "httpsPort": 0, "httpPort": 61149,
+                "csrfToken": "cli-daemon-token", "subclientType": "cli",
+            }), encoding="utf-8")
+            with mock.patch.object(USAGE, "ANTIGRAVITY_DAEMON_DIRS", (str(daemon),)), \
+                    mock.patch.object(USAGE, "_IS_WINDOWS", False), \
+                    mock.patch.object(USAGE.subprocess, "run", return_value=mock.Mock(stdout=output)), \
+                    mock.patch.object(USAGE, "_antigravity_pid_alive", return_value=True), \
+                    mock.patch.object(USAGE, "_antigravity_listening_ports", return_value=[69999]), \
+                    mock.patch.object(USAGE, "_discover_antigravity_credentials", return_value={}):
+                processes = USAGE._antigravity_running_processes()
+                self.assertEqual(len(processes), 1)
+                self.assertEqual(processes[0]["csrf_token"], "")
+                self.assertNotIn("daemon_cli_endpoints", processes[0])
+
     def test_antigravity_daemon_file_with_dead_pid_is_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             daemon = Path(tmp, "daemon")

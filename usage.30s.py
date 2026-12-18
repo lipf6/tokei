@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# TOKEI_COLLECTOR_REVISION=38
+# TOKEI_COLLECTOR_REVISION=39
 # <bitbar.title>AI Usage Bar</bitbar.title>
 # <bitbar.version>v0.1</bitbar.version>
 # <bitbar.author>local</bitbar.author>
@@ -362,12 +362,14 @@ ANTIGRAVITY_CREDENTIALS_CACHE = _writable_path("antigravity_credentials.json")
 _DEFAULT_ANTIGRAVITY_ACCOUNTS_CACHE = os.path.join(_USER_DIR, "antigravity_accounts_cache.json")
 ANTIGRAVITY_ACCOUNTS_CACHE = _writable_path("antigravity_accounts_cache.json")
 _ANTIGRAVITY_ACCOUNTS_CACHE_LOCK = threading.Lock()
-# IDE 会把语言服务器的 pid / 端口 / CSRF 写进 daemon/ 下的 ls_*.json 或 hub_*.json；CLI 目前不写。
+# IDE 会把语言服务器的 pid / 端口 / CSRF 写进 daemon/ 下的 ls_*.json 或 hub_*.json，
+# Antigravity CLI 也会写进 antigravity-cli/daemon/ 下的 cli_*.json。
 # 命令行走不通时靠这些文件兜底，读到之后仍要校验 pid 活着、端口真的在听。
 ANTIGRAVITY_DAEMON_DIRS = (
     os.path.join(HOME, ".gemini", "antigravity", "daemon"),
     os.path.join(HOME, ".gemini", "antigravity-ide", "daemon"),
     os.path.join(HOME, ".gemini", "antigravity-backup", "daemon"),
+    os.path.join(HOME, ".gemini", "antigravity-cli", "daemon"),
 )
 
 # 每 1M token 美元单价。基准价来自 OpenRouter,外置在 pricing.json(由 --update-prices 同步);
@@ -10513,20 +10515,23 @@ def _load_antigravity_hub_daemon(path):
 
 
 def _antigravity_daemon_credentials():
-    """IDE 的 daemon 发现文件里有 pid/端口/CSRF;命令行拿不到 token 时用它兜底。"""
+    """IDE / CLI 的 daemon 发现文件里有 pid/端口/CSRF;命令行拿不到 token 时用它兜底。"""
     found = []
     for directory in ANTIGRAVITY_DAEMON_DIRS:
         for path in (glob.glob(os.path.join(directory, "ls_*.json"))
-                     + glob.glob(os.path.join(directory, "hub_*.json"))):
-            is_hub = os.path.basename(path).startswith("hub_")
-            data = _load_antigravity_hub_daemon(path) if is_hub else _load_json(path, {})
+                     + glob.glob(os.path.join(directory, "hub_*.json"))
+                     + glob.glob(os.path.join(directory, "cli_*.json"))):
+            name = os.path.basename(path)
+            is_hub = name.startswith("hub_")
+            is_cli = name.startswith("cli_")
+            data = _load_antigravity_hub_daemon(path) if (is_hub or is_cli) else _load_json(path, {})
             if not isinstance(data, dict):
                 continue
             pid = _provider_integer(data.get("pid"))
             token = data.get("csrfToken")
             if not pid or not isinstance(token, str) or not token:
                 continue
-            if is_hub and (len(token) > 1024 or not token.isascii() or not token.isprintable()):
+            if (is_hub or is_cli) and (len(token) > 1024 or not token.isascii() or not token.isprintable()):
                 continue
             if not _antigravity_pid_alive(pid):
                 continue
@@ -10539,6 +10544,8 @@ def _antigravity_daemon_credentials():
                      "ports": [port for _, port in endpoints], "path": path}
             if is_hub:
                 entry["hub_endpoints"] = endpoints
+            elif is_cli:
+                entry["cli_endpoints"] = endpoints
             found.append(entry)
     return found
 
@@ -10550,6 +10557,8 @@ def _antigravity_merge_daemon_processes(processes, daemons):
         pid = entry["pid"]
         proc = by_pid.get(pid)
         if "hub_endpoints" in entry and (proc is None or proc.get("kind") != "ide"):
+            continue
+        if "cli_endpoints" in entry and (proc is None or proc.get("kind") != "cli"):
             continue
         if not _antigravity_pid_alive(pid):
             continue
@@ -10574,6 +10583,10 @@ def _antigravity_merge_daemon_processes(processes, daemons):
             if "hub_endpoints" in entry:
                 proc["daemon_hub_endpoints"] = [
                     (scheme, port) for scheme, port in entry["hub_endpoints"] if port in live_ports
+                ]
+            elif "cli_endpoints" in entry:
+                proc["daemon_cli_endpoints"] = [
+                    (scheme, port) for scheme, port in entry["cli_endpoints"] if port in live_ports
                 ]
         if not proc.get("daemon_ports"):
             proc["daemon_ports"] = live_ports
@@ -10722,8 +10735,8 @@ def _antigravity_running_processes(now_epoch=None):
         legacy_processes = []
         for proc in processes:
             if proc.get("hub_https_port") is None:
-                # Hub daemon credentials, like Hub environment credentials, stay in memory.
-                if not proc.get("daemon_hub_endpoints"):
+                # Hub / CLI daemon credentials, like Hub environment credentials, stay in memory.
+                if not proc.get("daemon_hub_endpoints") and not proc.get("daemon_cli_endpoints"):
                     legacy_processes.append(proc)
                 continue
             # 新版 Hub 只读取该 LS 的环境变量。凭据留在内存，不进入旧版缓存。
@@ -10769,8 +10782,8 @@ def _antigravity_listening_ports(pid):
 def _antigravity_endpoints(process):
     endpoints = []
     csrf = process.get("csrf_token") or ""
-    if hub_endpoints := process.get("daemon_hub_endpoints"):
-        return [(scheme, port, csrf, True) for scheme, port in hub_endpoints] if csrf else []
+    if daemon_endpoints := (process.get("daemon_hub_endpoints") or process.get("daemon_cli_endpoints")):
+        return [(scheme, port, csrf, True) for scheme, port in daemon_endpoints] if csrf else []
     hub_port = process.get("hub_https_port")
     if hub_port is not None:
         if not csrf:

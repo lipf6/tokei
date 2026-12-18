@@ -261,6 +261,10 @@ chmod +x ~/.tokei/tokei-sync.sh
 
 ### Unreleased
 
+### v1.0.63
+
+- 修复仅运行 Antigravity CLI（`agy`）未打开桌面端时额度持续停留在旧缓存、5h 窗口过期后菜单栏显示 `—` 的问题：支持扫描 `~/.gemini/antigravity-cli/daemon/cli_*.json` 并按存活 CLI 进程与监听端口校验后在内存中绑定 CSRF 凭据。
+
 ### v1.0.62
 
 - 修复 OpenAI 官方定价页移除页面级 `Short context: ≤272K input tokens` 说明后自动核价报错失败的问题：回退从 Standard 节内行标签（如 `(<272K context length)`）读取统一的长上下文阈值，并在标签冲突时安全拒绝更新。
