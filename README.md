@@ -261,6 +261,11 @@ chmod +x ~/.tokei/tokei-sync.sh
 
 ### Unreleased
 
+### v1.0.62
+
+- 修复 OpenAI 官方定价页移除页面级 `Short context: ≤272K input tokens` 说明后自动核价报错失败的问题：回退从 Standard 节内行标签（如 `(<272K context length)`）读取统一的长上下文阈值，并在标签冲突时安全拒绝更新。
+- 移除 macOS 菜单栏状态按钮的 `toolTip` 赋值，避免后台刷新后悬停提示窗滞留桌面遮挡其他应用（保留 `setAccessibilityLabel` 读屏摘要）。
+
 ### v1.0.61
 
 - 修复 Tokei 从 `agy` 会话拉起后继承过期 `ANTIGRAVITY_CSRF_TOKEN` / `ANTIGRAVITY_LS_ADDRESS` 环境变量，导致短路 Antigravity 凭据发现、清空存活 `agy` 缓存并使菜单栏额度持续显示过期变灰的问题。

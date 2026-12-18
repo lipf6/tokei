@@ -20669,9 +20669,16 @@ def _parse_openai_prices(markdown):
     start, end = section.start(), boundary.start()
     if not re.search(r"Prices per (?:1M|1,000,000) tokens", markdown[:start], re.IGNORECASE):
         raise ValueError("OpenAI pricing unit is not per million tokens")
-    threshold_match = re.search(r"Short context:\s*≤\s*([\d.]+)\s*([KM]?)\s+input tokens", markdown)
-    threshold = (int(float(threshold_match[1]) * {"": 1, "K": 1000, "M": 1_000_000}[threshold_match[2]])
-                 if threshold_match else None)
+
+    def tokens(match):
+        return int(float(match[1]) * {"": 1, "K": 1000, "M": 1_000_000}[match[2]])
+
+    standard = markdown[start:end]
+    stated = re.search(r"Short context:\s*≤\s*([\d.]+)\s*([KM]?)\s+input tokens", markdown)
+    # Newer pages drop that note and label rows such as "gpt-5.5 (<272K context length)".
+    # Use a label for the whole section only when every label in Standard agrees.
+    labelled = {tokens(match) for match in re.finditer(r"\(<\s*([\d.]+)\s*([KM]?)\s+context length\)", standard)}
+    threshold = tokens(stated) if stated else (next(iter(labelled)) if len(labelled) == 1 else None)
     headers, models = [], {}
 
     def dollars(value):
@@ -20681,7 +20688,7 @@ def _parse_openai_prices(markdown):
         price = float(match[1].replace(",", ""))
         return price if _valid_price_number(price) else None
 
-    for line in markdown[start:end].splitlines():
+    for line in standard.splitlines():
         if not line.strip().startswith("|"):
             continue
         cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]

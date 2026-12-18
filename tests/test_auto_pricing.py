@@ -80,6 +80,18 @@ class AutoPricingTests(unittest.TestCase):
         malformed = PAGE.replace("$0.05 | $1.25", "TBD | $1.25", 1)
         self.assertNotIn("openai/gpt-9.1-terra", U._parse_openai_prices(malformed))
 
+    def test_row_labels_supply_the_threshold_when_the_page_note_is_missing(self):
+        # Newer pages drop the note and label rows such as "gpt-5.5 (<272K context length)".
+        note = "Short context: ≤272K input tokens. Long context: >272K input tokens."
+        page = PAGE.replace(note, "").replace("| gpt-6-astra |", "| gpt-6-astra (<272K context length) |")
+        prices = U._parse_openai_prices(page)
+        self.assertEqual(prices["openai/gpt-9.1-terra"]["long_context"]["threshold"], 272000)
+        self.assertEqual(prices, U._parse_openai_prices(PAGE))
+        # Labels that disagree give no single limit for the unlabelled rows.
+        mixed = page.replace("| gpt-6.1-sol |", "| gpt-6.1-sol (<128K context length) |")
+        with self.assertRaises(ValueError):
+            U._parse_openai_prices(mixed)
+
     def test_verified_prices_replace_copied_defaults_but_keep_manual_values(self):
         model = "openai/gpt-6.1-terra"
         official = {model: {"in": 2.0, "out": 7.0, "cache_read": .1, "cache_write": 2.5}}
