@@ -285,6 +285,15 @@ chmod +x ~/.tokei/tokei-sync.sh
 
 ### Unreleased
 
+### v1.0.64
+
+- 合入上游 `v1.0.61`～`v1.0.63` 更新：
+  - 新增 Codex Service Tier（服务档位）细拆、逐请求按档位与上下文长度计费、跨设备同步及 macOS 交互式费率卡。
+  - 新增 macOS 本地 Muse 与 Skydive 卡片，以及 DevEco Code 只读用量统计与费用区分。
+  - 大幅优化原生仪表盘、图表、项目浏览与额度历史缓存性能；支持 Antigravity 并发多账号采集、流式预览与按账号隔离周时间线；修复 macOS 设置页登录项初始化重入问题。
+  - 增强 OpenAI 定价表分档（Standard / Fast / Ultrafast）解析与区间统计异常值校验。
+- 保留 fork 专属能力与口径：继续支持 Kimi 官方 OAuth 额度与历史、喜鹊路由模型归集（与 Codex Service Tier 槽位解耦共存）、Antigravity 本机多账号恢复监控与 `agy` CLI daemon 凭据发现、Claude 本地只读缓存与 `showClaude` 控制以及首字后纯生成测速口径。
+
 ### v1.0.63
 
 - 修复仅运行 Antigravity CLI（`agy`）未打开桌面端时额度持续停留在旧缓存、5h 窗口过期后菜单栏显示 `—` 的问题：支持扫描 `~/.gemini/antigravity-cli/daemon/cli_*.json` 并按存活 CLI 进程与监听端口校验后在内存中绑定 CSRF 凭据。
