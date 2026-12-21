@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import date, datetime
@@ -12,6 +14,17 @@ except ImportError:
 
 
 class DashboardCacheTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    def test_merged_achievements_follow_device_and_period_scope(self):
+        root = Path(__file__).resolve().parents[1]
+        source = root / "Tokei/Sources/Tokei"
+        self.assertIn("data.rebuildAchievements(", (source / "DashboardView.swift").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "wrapped-check"
+            subprocess.run(["swiftc", "-parse-as-library", str(source / "WrappedData.swift"),
+                            str(root / "tests/swift/WrappedDataCheck.swift"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True, timeout=20)
+
     def test_store_prewarms_once_after_pending_refreshes_finish(self):
         root = Path(__file__).resolve().parents[1]
         source = (root / "Tokei" / "Sources" / "Tokei" / "main.swift").read_text()
@@ -20,8 +33,29 @@ class DashboardCacheTests(unittest.TestCase):
             source,
             r"if !(?:self\.)?refreshPending && !(?:self\.)?dashboardPrewarmStarted\s*\{\s*"
             r"(?:self\.)?dashboardPrewarmStarted = true\s*"
-            r"DashboardRepository\.shared\.load\(\.all, force: true\)",
+            r"DashboardRepository\.shared\.load\(\.all\)",
         )
+
+    def test_date_range_invalid_subsets_do_not_create_negative_output(self):
+        day = {"in": 8, "cached": 22, "out": 3, "reason": 8, "cr": -1,
+               "cost": float("inf"), "models": {"missing": None}}
+        ledger = {"tools": {"codex": {"2026-01-01": day}}}
+        with mock.patch.object(USAGE, "_load_ledger", return_value=ledger):
+            row = USAGE.build_date_range("2026-01-01", "2026-01-01")["tools"]["codex"]
+            self.assertEqual([row[k] for k in ("tokens", "input", "cache", "reason", "cost")], [11, 0, 8, 3, 0])
+            day["in"] = 2**63
+            with self.assertRaises(ValueError):
+                USAGE.build_date_range("2026-01-01", "2026-01-01")
+
+    def test_date_range_loader_bypasses_provider_helpers(self):
+        loader = (Path(__file__).resolve().parents[1] / "Tokei/Sources/Tokei/DataLoader.swift").read_text()
+        invocation = loader.split("static func runScriptRaw", 1)[1].split("proc.environment =", 1)[0]
+        local, other = invocation.split("if ledgerOnly {", 1)[1].split("} else {", 1)
+        self.assertIn("environment.filter", local)
+        self.assertIn("let localOnly = ledgerOnly ||", other)
+        for helper in ("nativeClaudeQuotaJSON()", "GrokBotHelperManager.", "prepareDeepSeekHarnessSessions()"):
+            self.assertNotIn(helper, local)
+            self.assertIn(helper, other)
 
     def test_date_range_includes_both_days_and_counts_subsets_once(self):
         tools = {
@@ -298,11 +332,11 @@ class DashboardCacheTests(unittest.TestCase):
 
     def test_valid_cache_is_loaded_once_without_rescanning(self):
         cache = {"v": USAGE._SCAN_CACHE_VERSION, "_dirty": False}
-        with mock.patch.object(USAGE, "_load_scan_cache", return_value=cache) as loader, \
+        with mock.patch.object(USAGE, "_read_scan_view", return_value=cache) as loader, \
              mock.patch.object(USAGE, "compute") as compute:
             payload = USAGE.build_dashboard("all")
 
-        loader.assert_called_once()
+        loader.assert_called_once_with(day_summaries=True)
         compute.assert_not_called()
         self.assertEqual(payload["daily"], [])
         self.assertEqual(payload["models"], [])
@@ -311,7 +345,8 @@ class DashboardCacheTests(unittest.TestCase):
     def test_missing_cache_triggers_one_fallback_scan(self):
         missing = {"v": USAGE._SCAN_CACHE_VERSION, "_dirty": True}
         ready = {"v": USAGE._SCAN_CACHE_VERSION, "_dirty": False}
-        with mock.patch.object(USAGE, "_load_scan_cache", side_effect=[missing, ready]) as loader, \
+        with mock.patch.object(USAGE, "_read_scan_view", return_value=None), \
+             mock.patch.object(USAGE, "_load_scan_cache", side_effect=[missing, ready]) as loader, \
              mock.patch.object(USAGE, "compute") as compute:
             payload = USAGE.build_dashboard("30d")
 

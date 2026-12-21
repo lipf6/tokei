@@ -10,7 +10,7 @@ Codex 使用本机 rollout 的请求起点、首段思考或回复的开始时�
 
 DeepSeek Harness 同时支持独立的 `assistant/chunk` 事件和最终回复 `assistant/message.data.stream` 内的流记录。内嵌流从本次尝试的首个 `block-start` 计时到 `finish`，回复落盘和后续工具执行的耗时不计入。发生重试时，从最后一次重试开始计算首字延迟。两种记录同时存在时，同一步只统计一次。
 
-Gemini / Antigravity 卡片用有效请求的回复 Token 合计除以 Antigravity 记录的流式时长合计。每个请求从首个流式 Token 算到流结束，这段时间内的思考和停顿都计入耗时。思考 Token 单列在「推理」。请求发出到首个 Token 的等待由 TTFT 单独展示，这段等待可能包含排队、预填充和思考，日志无法逐项区分。例如一条回复有 3,066 个 Token，首个 Token 在 5.94 秒到达，随后流持续 56.98 秒，卡片速率为 53.8 tok/s。标准 Gemini CLI 会话日志缺少逐次流式计时，只参与用量统计。
+Gemini / Antigravity 卡片用有效请求的回复与思考 Token 合计除以 Antigravity 记录的流式时长合计。每个请求从首个流式 Token 算到流结束，这段时间内的思考和停顿都计入耗时。思考 Token 单列在「推理」。请求发出到首个 Token 的等待由 TTFT 单独展示，这段等待可能包含排队、预填充和思考，日志无法逐项区分。例如一条回复有 3,066 个回复 Token 和 500 个思考 Token，首个 Token 在 5.94 秒到达，随后流持续 56.98 秒，卡片速率为 62.6 tok/s。标准 Gemini CLI 会话日志缺少逐次流式计时，只参与用量统计。
 
 标准 Pi Coding Agent 的会话记录包含消息开始时间和外层记录的写入时间，没有统一的持久化首字计时字段。Tokei 使用两者之差，并在卡片与模型详情中显示「含等待」。有 `duration`、`ttft` 的兼容日志使用客户端记录的毫秒耗时，优先于外层写入时间；只有 `duration` 时仍标注含等待。
 

@@ -1,80 +1,6 @@
 import Combine
 import Foundation
 
-struct QuotaModelActivity: Codable, Equatable, Identifiable {
-    var model: String
-    var tokenDelta: Int
-
-    var id: String { model }
-}
-
-struct QuotaHistoryPoint: Codable, Equatable, Identifiable {
-    var timestamp: Int
-    var claudeFiveHourRemaining: Double?
-    var claudeWeekRemaining: Double?
-    var claudeFableWeekRemaining: Double?
-    var codexWeekRemaining: Double?
-    var kimiFiveHourRemaining: Double?
-    var kimiWeekRemaining: Double?
-    var claudeActivity: [QuotaModelActivity] = []
-    var codexActivity: [QuotaModelActivity] = []
-    var kimiActivity: [QuotaModelActivity] = []
-    /// Provider window IDs stay stable across display-language changes.
-    var antigravityRemaining: [String: Double]?
-
-    var id: Int { timestamp }
-
-    private enum CodingKeys: String, CodingKey {
-        case timestamp, claudeFiveHourRemaining, claudeWeekRemaining
-        case claudeFableWeekRemaining, codexWeekRemaining
-        case kimiFiveHourRemaining, kimiWeekRemaining
-        case claudeActivity, codexActivity, kimiActivity, antigravityRemaining
-    }
-
-    init(
-        timestamp: Int,
-        claudeFiveHourRemaining: Double? = nil,
-        claudeWeekRemaining: Double? = nil,
-        claudeFableWeekRemaining: Double? = nil,
-        codexWeekRemaining: Double? = nil,
-        kimiFiveHourRemaining: Double? = nil,
-        kimiWeekRemaining: Double? = nil,
-        claudeActivity: [QuotaModelActivity] = [],
-        codexActivity: [QuotaModelActivity] = [],
-        kimiActivity: [QuotaModelActivity] = [],
-        antigravityRemaining: [String: Double]? = nil
-    ) {
-        self.timestamp = timestamp
-        self.claudeFiveHourRemaining = claudeFiveHourRemaining
-        self.claudeWeekRemaining = claudeWeekRemaining
-        self.claudeFableWeekRemaining = claudeFableWeekRemaining
-        self.codexWeekRemaining = codexWeekRemaining
-        self.kimiFiveHourRemaining = kimiFiveHourRemaining
-        self.kimiWeekRemaining = kimiWeekRemaining
-        self.claudeActivity = claudeActivity
-        self.codexActivity = codexActivity
-        self.kimiActivity = kimiActivity
-        self.antigravityRemaining = antigravityRemaining
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            timestamp: try container.decode(Int.self, forKey: .timestamp),
-            claudeFiveHourRemaining: try container.decodeIfPresent(Double.self, forKey: .claudeFiveHourRemaining),
-            claudeWeekRemaining: try container.decodeIfPresent(Double.self, forKey: .claudeWeekRemaining),
-            claudeFableWeekRemaining: try container.decodeIfPresent(Double.self, forKey: .claudeFableWeekRemaining),
-            codexWeekRemaining: try container.decodeIfPresent(Double.self, forKey: .codexWeekRemaining),
-            kimiFiveHourRemaining: try container.decodeIfPresent(Double.self, forKey: .kimiFiveHourRemaining),
-            kimiWeekRemaining: try container.decodeIfPresent(Double.self, forKey: .kimiWeekRemaining),
-            claudeActivity: try container.decodeIfPresent([QuotaModelActivity].self, forKey: .claudeActivity) ?? [],
-            codexActivity: try container.decodeIfPresent([QuotaModelActivity].self, forKey: .codexActivity) ?? [],
-            kimiActivity: try container.decodeIfPresent([QuotaModelActivity].self, forKey: .kimiActivity) ?? [],
-            antigravityRemaining: try container.decodeIfPresent([String: Double].self, forKey: .antigravityRemaining)
-        )
-    }
-}
-
 struct QuotaCapture {
     var claudeFiveHourRemaining: Double?
     var claudeWeekRemaining: Double?
@@ -152,7 +78,8 @@ private struct QuotaHistoryState: Codable {
 final class QuotaHistoryStore: ObservableObject {
     static let shared = QuotaHistoryStore()
 
-    @Published private(set) var points: [QuotaHistoryPoint]
+    @Published private(set) var snapshot: QuotaHistorySnapshot
+    var points: [QuotaHistoryPoint] { snapshot.points }
 
     private let fileURL: URL
     private let retentionSeconds: Int
@@ -170,7 +97,7 @@ final class QuotaHistoryStore: ObservableObject {
         self.fileURL = fileURL
         retentionSeconds = max(24, retentionHours) * 60 * 60
         state = Self.loadState(from: fileURL)
-        points = state.points.sorted { $0.timestamp < $1.timestamp }
+        snapshot = QuotaHistorySnapshot(sortedPoints: state.points.sorted { $0.timestamp < $1.timestamp })
         // 防抖窗口内退出最多丢几秒数据,退出前做最后一次同步落盘兜底。
         // 用字符串通知名,本文件被测试单独编译时不依赖 AppKit。
         terminateObserver = NotificationCenter.default.addObserver(
@@ -193,9 +120,9 @@ final class QuotaHistoryStore: ObservableObject {
         let cutoff = minute - retentionSeconds
         var changed = false
 
-        let retained = points.filter { $0.timestamp >= cutoff }
-        if retained.count != points.count {
-            points = retained
+        var next = points
+        if let first = next.first, first.timestamp < cutoff {
+            next = Array(next[next.firstAtOrAfter(cutoff)...])
             changed = true
         }
 
@@ -289,18 +216,27 @@ final class QuotaHistoryStore: ObservableObject {
             !incoming.kimiActivity.isEmpty
 
         if hasUsefulData {
-            if let lastIndex = points.indices.last, points[lastIndex].timestamp == minute {
-                let merged = merge(points[lastIndex], with: incoming)
-                if merged != points[lastIndex] {
-                    points[lastIndex] = merged
+            if let last = next.last, last.timestamp >= minute {
+                let index = last.timestamp == minute ? next.count - 1 : next.firstAtOrAfter(minute)
+                if next[index].timestamp == minute {
+                    let merged = merge(next[index], with: incoming)
+                    if merged != next[index] {
+                        next[index] = merged
+                        changed = true
+                    }
+                } else {
+                    next.insert(incoming, at: index)
                     changed = true
                 }
             } else {
-                points.append(incoming)
+                next.append(incoming)
                 changed = true
             }
         }
 
+        if changed {
+            snapshot = QuotaHistorySnapshot(sortedPoints: next)
+        }
         if changed || nextClaudeBaseline.changed || nextCodexBaseline.changed || nextKimiBaseline.changed {
             state.points = points
             scheduleSave()
@@ -309,7 +245,7 @@ final class QuotaHistoryStore: ObservableObject {
 
     func points(since date: Date) -> [QuotaHistoryPoint] {
         let cutoff = Int(date.timeIntervalSince1970)
-        return points.filter { $0.timestamp >= cutoff }
+        return Array(points[points.firstAtOrAfter(cutoff)...])
     }
 
     func flushPendingWrites() {

@@ -94,13 +94,14 @@ class AntigravityMultiAccountTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.isolate(root)
+            def fake_request(_ep, path, _body, **_kwargs):
+                if path.endswith("GetUserStatus"):
+                    return _status_payload("solo@gmail.com")
+                return _summary_payload()
+
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints), \
-                    mock.patch.object(
-                        USAGE,
-                        "_antigravity_request",
-                        side_effect=[_summary_payload(), _status_payload("solo@gmail.com")],
-                    ):
+                    mock.patch.object(USAGE, "_antigravity_request", side_effect=fake_request):
                 quota = USAGE.fetch_antigravity_quota()
 
             self.assertEqual(quota["account"], "solo@gmail.com")
@@ -120,7 +121,16 @@ class AntigravityMultiAccountTests(unittest.TestCase):
             # Single-account user closing Antigravity must not see "other_accounts"
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[]):
                 closed_quota = USAGE.fetch_antigravity_quota()
-            self.assertEqual(closed_quota, {})
+            self.assertEqual(closed_quota.get("other_accounts", []), [])
+            # Once the 1h offline quota cache expires, single-account returns empty
+            cache_path = Path(USAGE.PROVIDER_QUOTA_CACHE)
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            for item in cache["providers"]["antigravity"]["quota"]["entries"]:
+                item["quota"]["updated"] -= USAGE._PROVIDER_QUOTA_FALLBACK_TTL + 60
+            cache_path.write_text(json.dumps(cache), encoding="utf-8")
+            with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[]):
+                expired_closed = USAGE.fetch_antigravity_quota()
+            self.assertEqual(expired_closed, {})
 
     def test_switching_accounts_archives_previous_and_surfaces_other_accounts(self):
         proc_a = {"pid": 101, "csrf_token": "tok-a"}
@@ -132,29 +142,25 @@ class AntigravityMultiAccountTests(unittest.TestCase):
             root = Path(tmp)
             self.isolate(root)
 
+            def req_a(_ep, path, _body, **_kwargs):
+                if path.endswith("GetUserStatus"):
+                    return _status_payload("ka_demo_3@gmail.com")
+                return _summary_payload(gemini_week_rem=0.47, gemini_5h_rem=0.0)
+
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[proc_a]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=ep_a), \
-                    mock.patch.object(
-                        USAGE,
-                        "_antigravity_request",
-                        side_effect=[
-                            _summary_payload(gemini_week_rem=0.47, gemini_5h_rem=0.0),
-                            _status_payload("ka_demo_3@gmail.com"),
-                        ],
-                    ):
+                    mock.patch.object(USAGE, "_antigravity_request", side_effect=req_a):
                 first = USAGE.fetch_antigravity_quota()
             self.assertEqual(first["other_accounts"], [])
 
+            def req_b(_ep, path, _body, **_kwargs):
+                if path.endswith("GetUserStatus"):
+                    return _status_payload("li_demo_3@gmail.com")
+                return _summary_payload(gemini_week_rem=0.98, gemini_5h_rem=0.95)
+
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[proc_b]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=ep_b), \
-                    mock.patch.object(
-                        USAGE,
-                        "_antigravity_request",
-                        side_effect=[
-                            _summary_payload(gemini_week_rem=0.98, gemini_5h_rem=0.95),
-                            _status_payload("li_demo_3@gmail.com"),
-                        ],
-                    ):
+                    mock.patch.object(USAGE, "_antigravity_request", side_effect=req_b):
                 second = USAGE.fetch_antigravity_quota()
 
             self.assertEqual(second["account"], "li_demo_3@gmail.com")
@@ -165,7 +171,12 @@ class AntigravityMultiAccountTests(unittest.TestCase):
             self.assertEqual(g_week["remaining_pct"], 47.0)
             self.assertEqual(g_week["used_pct"], 53.0)
 
-            # Even when Antigravity IDE is closed, multi-account snapshots remain available
+            # Even when Antigravity IDE is closed and offline quota TTL expires, multi-account snapshots remain available
+            cache_path = Path(USAGE.PROVIDER_QUOTA_CACHE)
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            for item in cache["providers"]["antigravity"]["quota"]["entries"]:
+                item["quota"]["updated"] -= USAGE._PROVIDER_QUOTA_FALLBACK_TTL + 60
+            cache_path.write_text(json.dumps(cache), encoding="utf-8")
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[]):
                 closed = USAGE.fetch_antigravity_quota()
             self.assertFalse(closed["available"])
@@ -188,24 +199,22 @@ class AntigravityMultiAccountTests(unittest.TestCase):
 
             # 1) Exhausted Account A is cached (used_pct=100, future reset -> triggers 3600s sleep retention)
             future_reset = "2099-01-01T00:00:00Z"
+            def req_exhausted(_ep, path, _body, **_kwargs):
+                if path.endswith("GetUserStatus"):
+                    return _status_payload("exhausted@gmail.com")
+                return _summary_payload(gemini_week_rem=0.5, gemini_5h_rem=0.0, gemini_5h_reset=future_reset)
+
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints), \
-                    mock.patch.object(
-                        USAGE,
-                        "_antigravity_request",
-                        side_effect=[
-                            _summary_payload(gemini_week_rem=0.5, gemini_5h_rem=0.0, gemini_5h_reset=future_reset),
-                            _status_payload("exhausted@gmail.com"),
-                        ],
-                    ):
+                    mock.patch.object(USAGE, "_antigravity_request", side_effect=req_exhausted):
                 first = USAGE.fetch_antigravity_quota()
             self.assertEqual(first["account"], "exhausted@gmail.com")
 
-            # Rewind cache age past _ANTIGRAVITY_IDENTITY_CHECK_TTL (still well inside 300s/3600s cache)
+            # Rewind cache age slightly (still well inside 300s/3600s cache)
             cache_path = Path(USAGE.PROVIDER_QUOTA_CACHE)
             cache = json.loads(cache_path.read_text(encoding="utf-8"))
-            cache["providers"]["antigravity"]["fetched_at"] -= USAGE._ANTIGRAVITY_IDENTITY_CHECK_TTL + 5
-            cache["providers"]["antigravity"]["quota"]["updated"] -= USAGE._ANTIGRAVITY_IDENTITY_CHECK_TTL + 5
+            for item in cache["providers"]["antigravity"]["quota"]["entries"]:
+                item["quota"]["updated"] -= 20
             cache_path.write_text(json.dumps(cache), encoding="utf-8")
 
             # 2) Staying on exhausted@gmail.com reuses cached quota after lightweight GetUserStatus check
@@ -222,25 +231,22 @@ class AntigravityMultiAccountTests(unittest.TestCase):
             self.assertTrue(req.call_args.args[1].endswith("/GetUserStatus"))
 
             # 3) Switching to healthy@gmail.com on the SAME PID immediately invalidates cache & archives exhausted@gmail.com
+            def req_healthy(_ep, path, _body, **_kwargs):
+                if path.endswith("GetUserStatus"):
+                    return _status_payload("healthy@gmail.com")
+                return _summary_payload(gemini_week_rem=0.9, gemini_5h_rem=0.8, gemini_5h_reset=future_reset)
+
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints), \
-                    mock.patch.object(
-                        USAGE,
-                        "_antigravity_request",
-                        side_effect=[
-                            _status_payload("healthy@gmail.com"),
-                            _summary_payload(gemini_week_rem=0.9, gemini_5h_rem=0.8, gemini_5h_reset=future_reset),
-                            _status_payload("healthy@gmail.com"),
-                        ],
-                    ):
+                    mock.patch.object(USAGE, "_antigravity_request", side_effect=req_healthy):
                 switched = USAGE.fetch_antigravity_quota()
             self.assertEqual(switched["account"], "healthy@gmail.com")
             self.assertEqual([item["account"] for item in switched["other_accounts"]], ["exhausted@gmail.com"])
 
             # 3b) Staying on healthy@gmail.com after 60s (< 300s) reuses cache without calling RetrieveUserQuotaSummary
             cache = json.loads(cache_path.read_text(encoding="utf-8"))
-            cache["providers"]["antigravity"]["fetched_at"] -= 60
-            cache["providers"]["antigravity"]["quota"]["updated"] -= 60
+            for item in cache["providers"]["antigravity"]["quota"]["entries"]:
+                item["quota"]["updated"] -= 60
             cache_path.write_text(json.dumps(cache), encoding="utf-8")
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints), \
@@ -254,17 +260,15 @@ class AntigravityMultiAccountTests(unittest.TestCase):
             self.assertEqual(req.call_count, 1)
             self.assertTrue(req.call_args.args[1].endswith("/GetUserStatus"))
 
-            # 4) force=True bypasses even brand-new cache (< _ANTIGRAVITY_IDENTITY_CHECK_TTL)
+            # 4) force=True bypasses even brand-new cache
+            def req_third(_ep, path, _body, **_kwargs):
+                if path.endswith("GetUserStatus"):
+                    return _status_payload("third@gmail.com")
+                return _summary_payload(gemini_week_rem=0.85, gemini_5h_rem=0.75, gemini_5h_reset=future_reset)
+
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints), \
-                    mock.patch.object(
-                        USAGE,
-                        "_antigravity_request",
-                        side_effect=[
-                            _summary_payload(gemini_week_rem=0.85, gemini_5h_rem=0.75, gemini_5h_reset=future_reset),
-                            _status_payload("third@gmail.com"),
-                        ],
-                    ):
+                    mock.patch.object(USAGE, "_antigravity_request", side_effect=req_third):
                 forced = USAGE.fetch_antigravity_quota(force=True)
             self.assertEqual(forced["account"], "third@gmail.com")
             self.assertEqual(

@@ -56,20 +56,27 @@ class AutoPricingTests(unittest.TestCase):
         self.assertEqual(p["long_context"], {"threshold": 272000, "in": 2, "out": 7.5, "cache_read": .1})
         self.assertEqual(prices["openai/gpt-5.4-mini"]["out"], 4.5)
 
-    def test_standard_stops_before_other_tiers_even_when_batch_is_last(self):
-        for tier in ("Fast", "Ultrafast", "New tier"):
-            page = PAGE.replace("### Batch pricing data", f"""### {tier} pricing data
+    def test_fast_and_ultrafast_before_batch_cannot_replace_standard_prices(self):
+        page = PAGE.split("### Fast pricing data", 1)[0].replace("### Batch pricing data", """### Fast pricing data
+
 | Model | Input | Output | Cached input |
 | --- | --- | --- | --- |
-| gpt-9.1-terra | $24 | $120 | $1.20 |
-| gpt-9.2-test | $16 | $80 | $0.80 |
-### Batch pricing data""")
-            self.assertEqual(U._parse_openai_prices(page), U._parse_openai_prices(PAGE))
+| gpt-9.1-terra | $2.00 | $10.00 | $0.10 |
 
-    def test_duplicate_standard_prices_rejected(self):
-        duplicate = next(row for row in PAGE.splitlines() if row.startswith("| gpt-5.4-mini"))
-        with self.assertRaises(ValueError):
-            U._parse_openai_prices(PAGE.replace(duplicate, duplicate + "\n" + duplicate))
+### Ultrafast pricing data
+
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5.4-mini | $4.50 | $27.00 | $0.45 |
+
+### Batch pricing data""") + "Short context: ≤272K input tokens."
+        prices = U._parse_openai_prices(page)
+        baseline = U._parse_openai_prices(PAGE)
+        self.assertEqual(prices["openai/gpt-5.4-mini"]["service_tiers"]["ultrafast"]["in"], 4.5)
+        self.assertEqual(prices["openai/gpt-9.1-terra"]["service_tiers"]["fast"]["out"], 10)
+        for model in baseline:
+            for field in ("in", "out", "cache_read", "cache_write"):
+                self.assertEqual(prices[model][field], baseline[model][field])
 
     def test_changed_or_truncated_page_does_not_create_zero_prices(self):
         for page in ("", "<html>unavailable</html>", PAGE.replace("Standard pricing data", "renamed"),
@@ -91,6 +98,22 @@ class AutoPricingTests(unittest.TestCase):
         mixed = page.replace("| gpt-6.1-sol |", "| gpt-6.1-sol (<128K context length) |")
         with self.assertRaises(ValueError):
             U._parse_openai_prices(mixed)
+
+    def test_a_model_listed_twice_in_one_section_rejects_the_page(self):
+        # A repeated model means the layout changed, for example a Fast table that lost its
+        # heading and now sits inside Standard. Without this, the later row would win silently.
+        mini = "| gpt-5.4-mini | $0.75 | $4.50 | $0.075 |"
+        fast = "| gpt-9.1-terra | $2.00 | $10.00 | $0.10 |"
+        headless_fast = "**Fast**\n\n| Model | Input | Output | Cached input |\n| --- | --- | --- | --- |\n" + fast
+        pages = {
+            "Standard row repeated": PAGE.replace(mini, mini + "\n" + mini),
+            "Fast table without a heading": PAGE.replace(
+                "### Batch pricing data", headless_fast + "\n\n### Batch pricing data"),
+            "Fast row repeated": PAGE.replace(fast, fast + "\n" + fast),
+        }
+        for name, page in pages.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                U._parse_openai_prices(page)
 
     def test_verified_prices_replace_copied_defaults_but_keep_manual_values(self):
         model = "openai/gpt-6.1-terra"
