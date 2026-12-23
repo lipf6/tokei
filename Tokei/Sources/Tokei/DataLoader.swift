@@ -102,6 +102,10 @@ final class DataLoader {
             .appendingPathComponent(".tokei/claude_quota_swift_cache.json")
     }
 
+    private static var claudeCLIQuotaEnabled: Bool {
+        UserDefaults.standard.object(forKey: "claudeCLIQuotaEnabled") as? Bool ?? false
+    }
+
     private static func claudeCacheRecords() -> [ClaudeCacheRecord] {
         let cacheDir: URL
         if let configured = ProcessInfo.processInfo.environment["TOKEI_CLAUDE_CACHE_DIR"],
@@ -285,7 +289,7 @@ final class DataLoader {
             }
         }
 
-        return finishClaudeQuotaScan(
+        let desktopQuota = finishClaudeQuotaScan(
             records: records,
             original: original,
             state: &state,
@@ -295,6 +299,21 @@ final class DataLoader {
             initialScan: initialScan,
             nowEpoch: nowEpoch
         )
+        guard claudeCLIQuotaEnabled,
+              !hasFreshClaudeCoreQuota(desktopQuota),
+              let cliQuota = ClaudeCLIQuotaBridge.fetchQuota(now: now) else {
+            return desktopQuota
+        }
+        guard let desktopQuota else { return cliQuota }
+        let desktopUpdated = intValue(desktopQuota["q_updated"]) ?? 0
+        let cliUpdated = intValue(cliQuota["q_updated"]) ?? 0
+        return cliUpdated >= desktopUpdated ? cliQuota : desktopQuota
+    }
+
+    private static func hasFreshClaudeCoreQuota(_ quota: [String: Any]?) -> Bool {
+        guard let quota else { return false }
+        return numberValue(quota["q5"]) != nil && quota["q5_stale"] as? Bool != true &&
+            numberValue(quota["q7"]) != nil && quota["q7_stale"] as? Bool != true
     }
 
     private static func finishClaudeQuotaScan(
@@ -524,7 +543,6 @@ final class DataLoader {
             guard let cleaned = try? JSONSerialization.data(withJSONObject: raw),
                   var usage = try? Usage.decode(from: cleaned)
             else { continue }
-            usage.kimicode.normalizePersistentQuota()
             if url != lastUsageURL { usage.opencode.quota = nil }
             return usage
         }
@@ -532,14 +550,13 @@ final class DataLoader {
     }
 
     static func load(
-        forceKimiQuota: Bool = false,
+        forceAntigravityQuota: Bool = false,
         onAntigravity: @escaping (ProviderQuotaStat) -> Void = { _ in },
         _ completion: @escaping (Usage?) -> Void
     ) {
         DispatchQueue.global(qos: .utility).async {
             var args = ["--json", "--no-sync-snapshot", "--stream-antigravity"]
-            if forceKimiQuota {
-                args.append("--force-kimi-quota")
+            if forceAntigravityQuota {
                 args.append("--force-antigravity-quota")
             }
             let usage = runScript(args: args) { pipe in
@@ -809,9 +826,11 @@ final class DataLoader {
         }
         var environment = ProcessInfo.processInfo.environment
         let projectsOnly = args.first == "--projects"
-        let ledgerOnly = args.contains("--date-range")
+        let yearReview = args.first == "--dashboard" && args.count == 3 && args[1] == "--period"
+            && args[2].count == 4 && args[2].allSatisfy(\.isNumber)
+        let ledgerOnly = args.contains("--date-range") || yearReview
         if ledgerOnly {
-            // A date picker only reads the ledger. Never launch credential helpers or quota queries here.
+            // The date picker and year review only read local history. No credential helpers or quota queries.
             environment = environment.filter { ["HOME", "PATH", "LANG", "LC_ALL", "TMPDIR"].contains($0.key) }
             environment["TOKEI_AUTO_PRICING"] = "0"
         } else {
@@ -834,10 +853,6 @@ final class DataLoader {
         environment.removeValue(forKey: "TOKEI_OPENCODE_GO_QUOTA")
         environment.removeValue(forKey: "TOKEI_OPENCODE_GO_REQUIRES_OVERRIDE")
         environment.removeValue(forKey: "TOKEI_PROVIDER_KEYS_STDIN")
-        // 常驻菜单栏 App 若从终端/agy 会话拉起，会继承已退出会话的死 token 与端口；
-        // 清理后由采集器只从当前存活进程、daemon 文件与凭据缓存发现。
-        environment.removeValue(forKey: "ANTIGRAVITY_CSRF_TOKEN")
-        environment.removeValue(forKey: "ANTIGRAVITY_LS_ADDRESS")
         if !openCodeGoLookup {
             environment["TOKEI_OPENCODE_GO_QUOTA"] = "0"
         }

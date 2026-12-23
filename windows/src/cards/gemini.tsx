@@ -1,9 +1,11 @@
 // Gemini / Antigravity 卡片（PanelView.geminiBlock）。
 // 本地 token 来自 Gemini CLI（usage.gemini）；Antigravity 的套餐额度（usage.antigravity，
-// ProviderQuotaStat）画在同一张卡的下半部分，只在有本地用量时出现（与 Mac 版一致）。
+// ProviderQuotaStat）独立于所选区间的本地用量。
+import { Fragment, memo } from "react";
 import * as Fmt from "../lib/fmt";
+import { usePrefsVersion } from "../lib/prefs";
 import { L } from "../lib/i18n";
-import { getRange, type PerfStat, type Ranges } from "../lib/types";
+import { getRange, modelPerf, type PerfStat, type Ranges } from "../lib/types";
 import { CardHead, CostHeadline, metric, MetricGrid, perfMetrics, ThinDivider, VStack, type Metric } from "../ui/kit";
 import { ModelDisclosure, type ModelRow } from "../ui/models";
 import { Theme } from "../ui/theme";
@@ -41,6 +43,7 @@ export interface GeminiRange {
 
 export interface GeminiStat {
   ranges: Ranges<GeminiRange>;
+  profiles?: { label: string | null; tokens: Partial<Record<CardContext["range"], number>> }[];
 }
 
 export const EMPTY_GEMINI_RANGE: GeminiRange = { hit: 0, in: 0, out: 0, cached: 0, thoughts: 0, cost: 0, models: [], sessions: 0 };
@@ -56,19 +59,34 @@ const geminiTotal = (r: GeminiRange) => r.in + r.out + r.cached + r.thoughts;
 /** GeminiRange.hasUsage */
 const geminiHasUsage = (r: GeminiRange) => (r.sessions ?? 0) > 0 || geminiTotal(r) > 0;
 
+// The quota is shared by all token periods. A new second also refreshes
+// countdowns when a parent render spans a reset boundary.
+const GeminiQuotas = memo(function GeminiQuotas({quota}: {quota: ProviderQuotaStat; nowSecond: number}) {
+  usePrefsVersion();
+  return (quota.accounts ?? [quota]).map(account => (
+    <Fragment key={account.account_id ?? "primary"}>
+      {account.available && <><ThinDivider /><ProviderQuotaContent quota={account} tint={Theme.gemini} /></>}
+      {account.status === "unavailable" && <span>{L("暂时无法读取")}</span>}
+    </Fragment>
+  ));
+});
+
 function GeminiCard({ ctx }: { ctx: CardContext }) {
   const r = geminiRange(ctx);
   const quota = (ctx.usage.antigravity as ProviderQuotaStat | undefined) ?? EMPTY_QUOTA;
-  if (!geminiHasUsage(r)) return <VStack>{null}</VStack>;
+  const hasUsage = geminiHasUsage(r);
   const extra: Metric[] = [
     metric("arrow.down", L("输入"), Fmt.human(r.in)),
     metric("arrow.up", L("输出"), Fmt.human(r.out)),
     metric("bolt.fill", L("缓存"), Fmt.human(r.cached)),
   ];
   if (r.thoughts > 0) extra.push(metric("brain", L("推理"), Fmt.human(r.thoughts)));
-  extra.push(...perfMetrics(r.perf));
-  // Mac 版 geminiRows：缓存读放 tokCR，thoughts 放 tokCW（明细标签沿用 Mac 版的写法），不带速度。
-  const rows: ModelRow[] = (r.models ?? []).map((m) => {
+  extra.push(...perfMetrics(r.perf, true, L(
+    "共 %@ 个有效请求。回复与思考 token 合计 ÷ 流式时长合计。流式时长从首个 token 到结束，包含流中的思考时间。首个 token 前的等待见 TTFT。", r.perf?.n ?? 0,
+  )));
+  // 与 Mac 相同，匹配当前时间范围里每个模型自己的计时数据。
+  const models = r.models ?? [];
+  const buildRows = (): ModelRow[] => models.map((m) => {
     const denom = m.cached + m.in;
     return {
       id: m.name,
@@ -82,27 +100,28 @@ function GeminiCard({ ctx }: { ctx: CardContext }) {
       tokIn: m.in,
       tokOut: m.out,
       tokCR: m.cached,
-      tokCW: m.thoughts,
+      tokCW: 0,
+      tokReason: m.thoughts,
+      perf: modelPerf(r.perf, m.name),
       hasBreakdown: true,
     };
   });
   return (
     <VStack>
       <CardHead title="Gemini / Antigravity" tint={Theme.gemini} sessions={r.sessions ?? 0} />
-      <CostHeadline value={Fmt.human(geminiTotal(r))} caption={L("%@ 总量", ctx.rangeLabel)} />
-      <MetricGrid
+      {hasUsage && <CostHeadline value={Fmt.human(geminiTotal(r))} caption={L("%@ 总量", ctx.rangeLabel)} />}
+      {hasUsage && <MetricGrid
         top={[metric("dollarsign.circle", L("≈成本"), Fmt.dollars(r.cost))]}
         hit={r.hit}
         extra={extra}
         tint={Theme.gemini}
-      />
-      {rows.length > 0 && <ModelDisclosure rows={rows} tint={Theme.gemini} periodLabel={ctx.rangeLabel} alwaysShowCost />}
-      {quota.available && (
-        <>
-          <ThinDivider />
-          <ProviderQuotaContent quota={quota} tint={Theme.gemini} />
-        </>
-      )}
+      />}
+      {models.length > 0 && <ModelDisclosure rows={{ count: models.length, build: buildRows }} tint={Theme.gemini} periodLabel={ctx.rangeLabel} alwaysShowCost />}
+      {((ctx.usage.gemini as GeminiStat | undefined)?.profiles ?? []).map(profile => {
+        const tokens = profile.tokens[ctx.range] ?? 0;
+        return tokens > 0 && <div key={JSON.stringify(profile.label)}>{profile.label ?? L("未归属")} · {Fmt.human(tokens)} Token</div>;
+      })}
+      <GeminiQuotas quota={quota} nowSecond={Math.floor(Date.now() / 1000)} />
     </VStack>
   );
 }
@@ -113,6 +132,9 @@ export const geminiCard: CardSpec = {
   visibleKey: "showGemini",
   visibleDefault: true,
   tint: Theme.gemini,
-  active: (ctx) => geminiHasUsage(geminiRange(ctx)),
+  active: (ctx) => {
+    const quota = ctx.usage.antigravity as ProviderQuotaStat | undefined;
+    return geminiHasUsage(geminiRange(ctx)) || Boolean(quota?.available || quota?.status);
+  },
   render: (ctx) => <GeminiCard ctx={ctx} />,
 };

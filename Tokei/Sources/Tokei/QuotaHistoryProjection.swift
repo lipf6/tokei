@@ -18,7 +18,6 @@ enum AntigravityHistoryWindow: String, CaseIterable, Identifiable {
 enum QuotaHistoryTool: String, CaseIterable, Identifiable {
     case claude = "Claude Code"
     case codex = "Codex"
-    case kimi = "Kimi Code"
     case antigravity = "Antigravity"
 
     var id: String { rawValue }
@@ -30,8 +29,6 @@ enum QuotaHistoryTool: String, CaseIterable, Identifiable {
             return ["5 小时", "周 · 全部", "周 · Fable"] // l10n-ignore
         case .codex:
             return ["周"] // l10n-ignore
-        case .kimi:
-            return ["周", "5 小时"] // l10n-ignore
         case .antigravity:
             return AntigravityHistoryWindow.allCases.map(\.title)
         }
@@ -539,7 +536,6 @@ struct QuotaHistoryProjection {
         switch tool {
         case .claude: return point.claudeActivity
         case .codex: return point.codexActivity
-        case .kimi: return point.kimiActivity
         case .antigravity: return []
         }
     }
@@ -571,10 +567,6 @@ struct QuotaHistoryProjection {
             return point.claudeFableWeekRemaining
         case (.codex, "周"): // l10n-ignore
             return point.codexWeekRemaining
-        case (.kimi, "周"): // l10n-ignore
-            return point.kimiWeekRemaining
-        case (.kimi, "5 小时"): // l10n-ignore
-            return point.kimiFiveHourRemaining
         case (.antigravity, _):
             guard let id = antigravityIDByTitle[window],
                   let value = point.antigravityRemaining?[id], value.isFinite,

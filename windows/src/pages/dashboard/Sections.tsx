@@ -94,6 +94,8 @@ export function modelTint(tool: string): RGB {
       return Theme.zai;
     case "grok_bot":
       return Theme.grokBot;
+    case "doubaowork":
+      return Theme.doubaoWork;
     case "grok":
       return Theme.grok;
     case "qoder":
@@ -110,6 +112,8 @@ export function modelTint(tool: string): RGB {
       return Theme.zcode;
     case "mimocode":
       return Theme.mimocode;
+    case "deveco":
+      return Theme.deveco;
     case "openclaw":
       return Theme.openclaw;
     case "pi":
@@ -134,6 +138,8 @@ export function modelTint(tool: string): RGB {
       return Theme.musecode;
     case "cmdcode":
       return Theme.cmdcode;
+    case "copilot":
+      return Theme.copilot;
     case "devin":
       return Theme.devin;
     case "minimax":

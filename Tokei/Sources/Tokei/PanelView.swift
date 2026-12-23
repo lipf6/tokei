@@ -201,7 +201,13 @@ struct PanelView: View {
     static var expandModelsForShot = false
     @State private var mode: PanelMode
     @StateObject private var projectTrail = ProjectTrailStore()
-    enum PanelMode: String { case cards, quotaHistory, dashboard, projects, settings }
+    enum PanelMode: String { case cards, quotaHistory, dashboard, projects, settings, wrappedStory }
+    @StateObject private var wrappedStory = WrappedStoryModel(year: WrappedStory.year())
+    @State private var storyOrigin: PanelMode = .cards
+    /// The year the story opens on for this visit.
+    @State private var storyYear = WrappedStory.year()
+    /// The year whose receipt banner was dismissed from the main page.
+    @AppStorage(WrappedStoryBanner.dismissedYearKey) private var storyBannerDismissedYear = 0
 
     init(store: Store, layout: PanelLayoutContext = PanelLayoutContext(), scrollable: Bool = true,
          measuring range: RangeKey? = nil, mode: PanelMode? = nil,
@@ -282,8 +288,6 @@ struct PanelView: View {
     @AppStorage("showMiniMax") private var showMiniMax = true
     /// 默认关闭：Grok 额度只读本地日志；开启后才用登录凭据请求实时账单接口。
     @AppStorage("grokLiveQuotaEnabled") private var grokLiveQuotaEnabled = false
-    /// 默认开启：复用 Kimi Code 登录态读取官方额度，并按需自动续期。
-    @AppStorage("kimiLiveQuotaEnabled") private var kimiLiveQuotaEnabled = true
     /// 默认关闭：显式授权后复用 Grok Bot 或 Cursor 登录态查询官方额度。
     @AppStorage("grokBotQuotaEnabled") private var grokBotQuotaEnabled = false
     /// 默认关闭：开启后仅查询千问办公桌面端暴露在本机回环地址上的额度接口。
@@ -291,6 +295,8 @@ struct PanelView: View {
     @AppStorage(AntigravityRecoveryNotifier.enabledKey) private var antigravityRecoveryNotifOn = true
     @AppStorage("doubaoWorkQuotaEnabled") private var doubaoWorkQuotaEnabled = false
     @AppStorage("openCodeGoQuotaEnabled") private var openCodeGoQuotaEnabled = false
+    /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
+    @AppStorage("claudeCLIQuotaEnabled") private var claudeCLIQuotaEnabled = false
     @AppStorage(ActivityReporter.enabledKey) private var activityStatisticsEnabled = true
     /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
     /// 只有历史上就默认开的 Claude 5h 与 Codex 周保持默认开，其余窗口默认关，避免抢占状态栏。
@@ -302,7 +308,6 @@ struct PanelView: View {
     @AppStorage(MenuBarQuotaSource.kimi5h.defaultsKey) private var menuBarQuotaKimi5h = false
     @AppStorage(MenuBarQuotaSource.kimiSubscription.defaultsKey) private var menuBarQuotaKimiSubscription = false
     @AppStorage(MenuBarQuotaSource.grok.defaultsKey) private var menuBarQuotaGrok = false
-    @AppStorage(MenuBarQuotaSource.kimi.defaultsKey) private var menuBarQuotaKimi = false
     @AppStorage(MenuBarQuotaSource.antigravityGeminiWeek.defaultsKey) private var menuBarQuotaAntigravityGeminiWeek = false
     @AppStorage(MenuBarQuotaSource.antigravityGemini5h.defaultsKey) private var menuBarQuotaAntigravityGemini5h = false
     @AppStorage(MenuBarQuotaSource.antigravityClaudeGPTWeek.defaultsKey) private var menuBarQuotaAntigravityClaudeGPTWeek = false
@@ -375,7 +380,14 @@ struct PanelView: View {
         case .settings, .quotaHistory: return settingsPanelWidth
         case .cards: return panelWidth
         case .dashboard, .projects: return max(panelWidth, 420)
+        case .wrappedStory: return max(panelWidth, WrappedStoryView.pageWidth)
         }
+    }
+
+    private func openWrappedStory(year: Int) {
+        storyOrigin = mode
+        storyYear = year
+        withAnimation(.easeInOut(duration: 0.35)) { mode = .wrappedStory }
     }
 
     var body: some View {
@@ -459,28 +471,45 @@ struct PanelView: View {
 
     private var panelContent: some View {
         VStack(alignment: .leading, spacing: 13) {
-            header
+            // The story has its own Back, local scope label and sharing controls.
+            if mode != .wrappedStory { header }
             if customDates, let usage = store.usage {
                 DateRangeUsageView(labels: ledgerLabels(for: usage), updated: store.lastUpdated) { customDates = false }
             } else if mode == .quotaHistory {
                 QuotaHistoryView(history: store.quotaHistory, onLoad: store.loadQuotaDetail,
                                  measuring: measuring, antigravity: store.usage?.antigravity)
             } else if mode == .dashboard {
-                DashboardView(store: store, measuring: measuring)
+                DashboardView(store: store, measuring: measuring, onOpenStory: openWrappedStory)
+            } else if mode == .wrappedStory {
+                WrappedStoryView(model: wrappedStory, initialYear: storyYear, measuring: measuring,
+                                 visible: store.popoverVisible) {
+                    withAnimation(.easeInOut(duration: 0.35)) { mode = storyOrigin }
+                }
+                .fittingPanel(height: scrollable ? maxPanelHeight : nil)
             } else if mode == .projects {
                 ProjectTrailView(store: projectTrail, measuring: measuring)
             } else if mode == .settings {
                 settingsContent
             } else {
+                // The year-end receipt is announced on the main page. Once dismissed it is still
+                // offered from the stats page.
+                if WrappedStory.isInSeason(), storyBannerDismissedYear != WrappedStory.year() {
+                    WrappedStoryBanner(year: WrappedStory.year(), onDismiss: {
+                        withAnimation(.easeInOut(duration: 0.25)) { storyBannerDismissedYear = WrappedStory.year() }
+                    }, action: { openWrappedStory(year: WrappedStory.year()) })
+                }
                 AntigravityRefreshView(state: store.antigravityUpdates) { quota in
                     usageCards(preview: quota)
                 }
             }
             // 内容比面板短时由上面撑满画布，空出来的高度都给这个 Spacer，页脚贴到底边；
             // 内容长时它高度为 0，页脚照旧跟在内容末尾。量尺寸时不撑，不影响自然高度。
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                footer
+            if mode != .wrappedStory {
+                // The regular Copy action shares the selected usage range, not the receipt.
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    footer
+                }
             }
         }
         .padding(Theme.outerPad)
@@ -528,7 +557,6 @@ struct PanelView: View {
     var header: some View {
         HStack(spacing: 9) {
             Button {
-                customDates = false
                 if mode != .cards { withAnimation(.easeInOut(duration: 0.35)) { mode = .cards } }
             } label: {
                 HStack(spacing: 9) {
@@ -968,7 +996,9 @@ struct PanelView: View {
                 thinDivider
                 quotaStateNotice(
                     title: L("暂未获取到额度数据"),
-                    detail: L("用量统计不受影响；打开 Claude Desktop 的 Usage 页面即可读到额度。"),
+                    detail: claudeCLIQuotaEnabled
+                        ? L("用量统计不受影响；登录态或网络恢复后会自动重试。")
+                        : L("仅使用 CLI 时，可在「隐私与额度」开启 Claude Code CLI 额度查询。"),
                     source: L("Claude Code 额度缓存"),
                     updated: c.q_updated,
                     tint: Theme.claude
@@ -1027,16 +1057,22 @@ struct PanelView: View {
                 codexReserveBlock(reserve)
             }
             if x.p5_stale == true || x.pw_stale == true || x.reserveQuota?.stale == true {
+                let now = Int(Date().timeIntervalSince1970)
+                let resetPassed = (x.p5_stale == true && (x.r5 ?? Int.max) < now)
+                    || (x.pw_stale == true && (x.rw ?? Int.max) < now)
+                    || x.reserveQuota?.stale == true
                 staleQuotaFootnote(
                     updated: x.q_updated,
-                    help: L("窗口重置后本机又用过 Codex，旧读数不再准确；等下一条额度记录更新。"))
+                    help: resetPassed
+                        ? L("窗口重置后本机又用过 Codex，旧读数不再准确；等下一条额度记录更新。")
+                        : L("当前展示最近一次成功结果；登录态或网络恢复后会自动刷新。"))
             }
             if let cards = x.reset_cards, cards.count > 0 {
                 codexResetCardsRow(cards)
             }
             if let plan = x.subscription?.label ?? x.plan {
                 HStack {
-                    Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
+                    Text(L("套餐")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                     Spacer()
                     Text(plan)
                         .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
@@ -1059,10 +1095,10 @@ struct PanelView: View {
     }
 
     // MARK: - Kimi Code 卡片
-    // 额度来自官方 usages 接口,fork 的采集端复用本机登录态并按官方协议自动续期 OAuth,
-    // 续期失败或接口不可用时会保留最近一次读数并标过期,而不是把卡片换成警告框。
+    // 额度来自官方 usages 接口,登录态由 Kimi Code CLI 自己刷新(有效期很短),
+    // 因此这里必须能表达"读数已过期",而不是把上一次的百分比一直显示下去。
     @ViewBuilder
-    func kimiCodeBlock(_ x: KimiStat, _ r: TokenUsageRange) -> some View {
+    func kimiCodeBlock(_ x: KimiCodeStat, _ r: TokenUsageRange) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessions, toolID: "kimicode")
             if r.sessions > 0 {
@@ -1092,19 +1128,14 @@ struct PanelView: View {
                 quotaRow(title: L("订阅额度剩余"), pct: 100 - pw, reset: x.rw,
                          tint: Theme.kimicode, stale: x.pw_stale == true)
             }
-            if let extra = x.extra_usage {
-                kimiExtraUsageRow(extra)
-            }
             if x.hasStaleQuota {
                 staleQuotaFootnote(
                     updated: x.q_updated,
-                    help: L("Kimi Code 的登录态有效期很短，Tokei 复用本机登录态并按官方协议自动续期；续期失败或接口暂不可用时，显示最近一次缓存读数。"))
-            } else if x.hasQuota, x.q_source != nil {
-                kimiQuotaStatus(x)
+                    help: L("Kimi Code 的登录态很快到期,过期后 Tokei 不再查询官方额度,也不会代它刷新。在 Kimi Code 里发一条消息即可让它自行刷新,额度随后恢复更新。"))
             }
             if let plan = x.plan, !plan.isEmpty {
                 HStack {
-                    Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
+                    Text(L("套餐")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                     Spacer()
                     Text(plan.replacingOccurrences(of: "LEVEL_", with: ""))
                         .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
@@ -1113,27 +1144,15 @@ struct PanelView: View {
                         .background(Capsule().fill(Theme.kimicode.opacity(0.16)))
                 }
             }
-            if r.sessions > 0 && !x.hasQuota {
-                if let error = x.q_error {
-                    if !x.hasStaleQuota { thinDivider }
-                    Label(
-                        error == "not_authenticated" || error == "oauth_unauthorized"
-                            ? L("请先在 Kimi Code 完成登录")
-                            : L("Kimi 额度接口暂不可用"),
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
-                    .foregroundStyle(Color.orange.opacity(0.88))
-                } else if !x.hasStaleQuota {
-                    thinDivider
-                    quotaStateNotice(
-                        title: L("暂未获取到额度数据"),
-                        detail: L("用量统计不受影响；登录 Kimi Code 后会自动展示官方额度。"),
-                        source: L("Kimi Code 本地登录态"),
-                        updated: nil,
-                        tint: Theme.kimicode
-                    )
-                }
+            if r.sessions > 0 && !x.hasQuota && !x.hasStaleQuota {
+                thinDivider
+                quotaStateNotice(
+                    title: L("暂未获取到额度数据"),
+                    detail: L("用量统计不受影响；登录 Kimi Code 后会自动展示官方额度。"),
+                    source: L("Kimi Code 本地登录态"),
+                    updated: nil,
+                    tint: Theme.kimicode
+                )
             }
         }
     }
@@ -1141,7 +1160,6 @@ struct PanelView: View {
     @ViewBuilder
     func codexResetCardsRow(_ cards: CodexResetCards) -> some View {
         let expirations = cards.expires.sorted()
-        let hiddenExpirationCount = max(0, cards.count - expirations.count)
         Button {
             withAnimation(.easeInOut(duration: 0.2)) {
                 codexResetCardsOpen.toggle()
@@ -1205,27 +1223,6 @@ struct PanelView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
-                }
-                if hiddenExpirationCount > 0 {
-                    HStack(spacing: 7) {
-                        Text("+")
-                            .font(.system(size: Theme.fontSize(9), weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Theme.codex)
-                            .frame(width: 16, height: 16)
-                            .background(Circle().fill(Theme.codex.opacity(0.14)))
-                        Text(L("另有 %@ 张", hiddenExpirationCount))
-                            .font(.system(size: Theme.fontSize(10.5), weight: .medium))
-                            .foregroundStyle(Theme.tSecondary)
-                        Spacer()
-                        Text(L("未返回到期明细"))
-                            .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
-                            .foregroundStyle(Theme.tTertiary)
-                    }
-                }
-                if let updated = cards.updated {
-                    Text(L("更新于 %@", Fmt.localTime(updated)))
-                        .font(.system(size: Theme.fontSize(9), design: .monospaced))
-                        .foregroundStyle(Theme.tTertiary)
                 }
             }
             .padding(9)
@@ -1311,7 +1308,7 @@ struct PanelView: View {
                 && !activeKeys.contains(snap.id.lowercased())
         }
         let hasAvailableAccount = activeAccounts.contains(where: \.available)
-        ForEach(Array(activeAccounts.enumerated()), id: \.offset) { index, account in
+        ForEach(Array(activeAccounts.enumerated()), id: \.offset) { _, account in
             let isLastAvailable = activeAccounts.count == 1
             if account.available {
                 thinDivider
@@ -2359,7 +2356,7 @@ struct PanelView: View {
                 }
                 if let plan = g.plan, !plan.isEmpty {
                     HStack {
-                        Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
+                        Text(L("套餐")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                         Spacer()
                         Text(plan)
                             .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
@@ -2933,52 +2930,6 @@ struct PanelView: View {
         }
     }
 
-    func kimiExtraUsageRow(_ extra: KimiExtraUsage) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "wallet.bifold.fill")
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.kimicode)
-            Text("Extra Usage")
-                .font(.system(size: Theme.fontSize(11)))
-                .foregroundStyle(Theme.tSecondary)
-            Spacer()
-            Text("\(Self.kimiMoney(extra.balance_cents, currency: extra.currency)) / \(Self.kimiMoney(extra.total_cents, currency: extra.currency))")
-                .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
-                .foregroundStyle(Theme.tPrimary)
-        }
-        .help(extra.monthly_limit_enabled
-              ? L("本月已用 %@，上限 %@", Self.kimiMoney(extra.monthly_used_cents, currency: extra.currency),
-                  Self.kimiMoney(extra.monthly_limit_cents, currency: extra.currency))
-              : L("Kimi Extra Usage 钱包余额"))
-    }
-
-    static func kimiMoney(_ cents: Int, currency: String) -> String {
-        let prefix: String
-        switch currency.uppercased() {
-        case "USD": prefix = "$"
-        case "CNY": prefix = "¥"
-        default: prefix = "\(currency) "
-        }
-        return prefix + String(format: "%.2f", Double(cents) / 100)
-    }
-
-    func kimiQuotaStatus(_ stat: KimiStat) -> some View {
-        let stale = stat.q_stale == true
-        let source = stat.q_source == "live" ? L("官方实时接口") : L("本地缓存")
-        let updated = stat.q_updated.map { Fmt.reset($0) } ?? L("更新时间未知")
-        return HStack(spacing: 5) {
-            Image(systemName: stale ? "exclamationmark.triangle.fill" : "clock")
-                .font(.system(size: Theme.fontSize(9)))
-            Text(L("额度来源 %@ · %@", source, updated))
-                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
-            Spacer()
-        }
-        .foregroundStyle(stale ? Color.orange.opacity(0.88) : Theme.tTertiary)
-        .help(stale
-              ? L("Kimi 官方额度暂不可用，当前显示最近一次缓存")
-              : L("来自 Kimi Code 官方 /usages 接口；所有设备共享同一额度池"))
-    }
-
     /// 有 token、却既没有公开价也没有 Credits 的模型。这些不估美元（不按别的模型猜价）。
     func unpricedModels(_ models: [TokenModelStat]) -> [TokenModelStat] {
         models.filter {
@@ -3136,7 +3087,7 @@ struct PanelView: View {
 
     func modelBadge(_ model: String, tint: Color) -> some View {
         HStack {
-            Text("model").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
+            Text(L("模型")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
             Spacer()
             Text(model)
                 .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
@@ -3258,7 +3209,7 @@ struct PanelView: View {
                     MetricCell(icon: metric.icon, label: metric.label,
                                value: metric.value, tint: tint, help: metric.help)
                 case .cacheHit(let value):
-                    RingMetricCell(value: value, label: "Cache Hit", tint: tint)
+                    RingMetricCell(value: value, label: L("缓存命中"), tint: tint)
                 }
             }
         }
@@ -3745,7 +3696,7 @@ struct PanelView: View {
             }
             .disabled(customDates)
             IconButton(icon: "arrow.clockwise", label: L("刷新")) {
-                store.refresh(forceKimiQuota: true)
+                store.refresh(forceAntigravityQuota: true)
             }
             IconButton(icon: "power", label: L("退出")) { NSApp.terminate(nil) }
         }
@@ -3913,7 +3864,6 @@ struct PanelView: View {
         case .kimi5h: return $menuBarQuotaKimi5h
         case .kimiSubscription: return $menuBarQuotaKimiSubscription
         case .grok: return $menuBarQuotaGrok
-        case .kimi: return $menuBarQuotaKimi
         case .antigravityGeminiWeek: return $menuBarQuotaAntigravityGeminiWeek
         case .antigravityGemini5h: return $menuBarQuotaAntigravityGemini5h
         case .antigravityClaudeGPTWeek: return $menuBarQuotaAntigravityClaudeGPTWeek
@@ -4364,7 +4314,7 @@ struct PanelView: View {
                     .foregroundStyle(Theme.tTertiary)
                     .frame(width: 52, alignment: .leading)
                 Picker(L("z.ai 区域"), selection: $zaiRegion) {
-                    Text("Global").tag("global")
+                    Text(L("国际区")).tag("global")
                     Text("BigModel CN").tag("bigmodel-cn")
                 }
                 .labelsHidden()
@@ -4617,8 +4567,8 @@ struct PanelView: View {
 
             thinDivider
 
-            settingsToggleRow(L("Kimi 实时额度查询"), isOn: $kimiLiveQuotaEnabled)
-            Text(L("复用 Kimi Code 本地登录态查询官方周额度和 5 小时额度；Token 临近过期时会按官方协议自动续期。额度缓存不保存 Token。"))
+            settingsToggleRow(L("Claude Code CLI 额度查询"), isOn: $claudeCLIQuotaEnabled)
+            Text(L("默认关闭。开启后仅在 Claude Desktop 缓存不可用时，使用 Claude Code CLI 已有登录态向 Anthropic 查询 5h、周及模型额度，并缓存 5 分钟。登录 Token 只在内存中使用，不写入 Tokei 文件。"))
                 .font(.system(size: Theme.fontSize(8.5)))
                 .foregroundStyle(Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -4686,12 +4636,11 @@ struct PanelView: View {
         .onChange(of: activityStatisticsEnabled) { _ in
             ActivityReporter.shared.preferencesChanged()
         }
-        .onChange(of: grokLiveQuotaEnabled) { enabled in
-            Self.setGrokLiveQuotaEnabled(enabled)
+        .onChange(of: claudeCLIQuotaEnabled) { _ in
             store.refresh()
         }
-        .onChange(of: kimiLiveQuotaEnabled) { enabled in
-            Self.setKimiLiveQuotaEnabled(enabled)
+        .onChange(of: grokLiveQuotaEnabled) { enabled in
+            Self.setGrokLiveQuotaEnabled(enabled)
             store.refresh()
         }
         .onChange(of: grokBotQuotaEnabled) { enabled in
@@ -4716,10 +4665,6 @@ struct PanelView: View {
 
     private static func setGrokLiveQuotaEnabled(_ enabled: Bool) {
         SyncManager.setGrokLiveQuotaEnabled(enabled)
-    }
-
-    private static func setKimiLiveQuotaEnabled(_ enabled: Bool) {
-        SyncManager.setKimiLiveQuotaEnabled(enabled)
     }
 
     private static func setQwenWorkQuotaEnabled(_ enabled: Bool) {
@@ -4782,12 +4727,6 @@ struct PanelView: View {
     static func syncGrokLiveQuotaConfigOnLaunch() {
         let enabled = UserDefaults.standard.object(forKey: "grokLiveQuotaEnabled") as? Bool ?? false
         setGrokLiveQuotaEnabled(enabled)
-    }
-
-    /// 启动时同步 Kimi 实时额度开关（默认开）。
-    static func syncKimiLiveQuotaConfigOnLaunch() {
-        let enabled = UserDefaults.standard.object(forKey: "kimiLiveQuotaEnabled") as? Bool ?? true
-        setKimiLiveQuotaEnabled(enabled)
     }
 
     /// 启动时同步千问办公额度开关（默认关）。

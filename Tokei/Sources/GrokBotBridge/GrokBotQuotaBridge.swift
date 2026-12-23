@@ -50,7 +50,7 @@ public enum GrokBotQuotaBridge {
     }
 
     public static func runIfRequested() -> Bool {
-        // 5：所有 macOS 后台读取均禁止钥匙串交互；保留 --since <毫秒> 增量查询。
+        // 2：--grok-bot-data-json 支持 --since <毫秒>，只拉这之后的用量事件。
         if CommandLine.arguments.contains("--grok-bot-helper-version") {
             print("5")
             exit(0)

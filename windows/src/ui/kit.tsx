@@ -1,4 +1,3 @@
-import { isGenerationOnly } from "../lib/types";
 // 卡片里复用的小部件，逐个对应 Mac 版 Design.swift 与 PanelView.swift 里的同名视图。
 import { createContext, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import * as Fmt from "../lib/fmt";
@@ -83,7 +82,7 @@ export function CardHead({
           flex: "none",
         }}
       />
-      <span style={{ fontSize: fs(14), fontWeight: 700, color: T.primary, whiteSpace: "nowrap" }}>{title}</span>
+      <span className="card-title" style={{ fontSize: fs(14), fontWeight: 700, color: T.primary }}>{title}</span>
       {sessions > 0 && (
         <span
           style={{
@@ -93,6 +92,7 @@ export function CardHead({
             padding: "1.5px 5px",
             borderRadius: 999,
             background: rgba(tint, 0.12),
+            flexShrink: 0,
           }}
         >
           {sessions}
@@ -130,7 +130,7 @@ export const metric = (icon: string, label: string, value: string, help?: string
 
 export function MetricCell({ m, tint }: { m: Metric; tint: RGB }) {
   return (
-    <div title={m.help} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+    <div data-metric={JSON.stringify([m.icon, m.label])} title={m.help} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
       <span
         style={{
           width: 21,
@@ -146,11 +146,11 @@ export function MetricCell({ m, tint }: { m: Metric; tint: RGB }) {
         <Icon name={m.icon} size={fs(10.5)} strokeWidth={2.6} />
       </span>
       <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-        <span style={{ fontSize: fs(9.5), color: T.tertiary, display: "flex", alignItems: "center", gap: 3, whiteSpace: "nowrap" }}>
+        <span style={{ fontSize: fs(9.5), color: T.tertiary, display: "flex", alignItems: "center", gap: 3, overflowWrap: "anywhere" }}>
           {m.label}
           {m.help && <Icon name="info.circle" size={fs(8.5)} strokeWidth={2} />}
         </span>
-        <span style={{ fontSize: fs(12.5), fontWeight: 600, fontFamily: MONO, color: T.primary, whiteSpace: "nowrap" }}>
+        <span style={{ fontSize: fs(12.5), fontWeight: 600, fontFamily: MONO, color: T.primary, overflowWrap: "anywhere" }}>
           {m.value}
         </span>
       </div>
@@ -195,14 +195,16 @@ export function RingMetricCell({ value, label, tint }: { value: number; label: s
 
 /** 两列指标格：top 在前，命中率环（hit>0 时）其后，再接 extra。 */
 export function MetricGrid({ top = [], hit = 0, extra = [], tint }: { top?: Metric[]; hit?: number; extra?: Metric[]; tint: RGB }) {
+  const cells = [
+    ...top.map((m) => ({ id: `metric:${JSON.stringify([m.icon, m.label])}`, metric: m })),
+    ...(hit > 0 ? [{ id: "cache-hit", metric: null }] : []),
+    ...extra.map((m) => ({ id: `metric:${JSON.stringify([m.icon, m.label])}`, metric: m })),
+  ];
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", columnGap: 10, rowGap: 9 }}>
-      {top.map((m, i) => (
-        <MetricCell key={`t${i}`} m={m} tint={tint} />
-      ))}
-      {hit > 0 && <RingMetricCell value={hit} label="Cache Hit" tint={tint} />}
-      {extra.map((m, i) => (
-        <MetricCell key={`e${i}`} m={m} tint={tint} />
+    <div data-metric-grid style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", columnGap: 10, rowGap: 9 }}>
+      {cells.map((cell) => (
+        cell.metric ? <MetricCell key={cell.id} m={cell.metric} tint={tint} />
+          : <RingMetricCell key={cell.id} value={hit} label="Cache Hit" tint={tint} />
       ))}
     </div>
   );
@@ -237,7 +239,7 @@ export function remainingLabel(remaining: number): string {
   return clamped < 0.5 ? L("已用尽") : `${clamped.toFixed(0)}%`;
 }
 
-/** 一行额度（剩余百分比 + 重置时刻 + 细进度条）。 */
+/** 一行额度（百分比 + 重置时刻 + 细进度条）。 */
 export function QuotaRow({
   title,
   pct,
@@ -245,6 +247,7 @@ export function QuotaRow({
   reset,
   tint,
   stale = false,
+  dimWhenStale = true,
 }: {
   title: string;
   pct: number;
@@ -252,8 +255,10 @@ export function QuotaRow({
   reset?: number | null;
   tint: RGB;
   stale?: boolean;
+  dimWhenStale?: boolean;
 }) {
   const low = pct <= 15 && !stale;
+  const dimmed = stale && dimWhenStale;
   const resetSince = hasResetSinceReading(stale, reset);
   const help = resetSince
     ? L("窗口已在 %@ 重置，还没读到新窗口的额度", Fmt.reset(reset))
@@ -263,7 +268,7 @@ export function QuotaRow({
         ? L("%@ 后重置", Fmt.countdown(reset))
         : "";
   return (
-    <div title={help || undefined} style={{ display: "flex", flexDirection: "column", gap: 4, opacity: stale ? 0.65 : 1 }}>
+    <div title={help || undefined} style={{ display: "flex", flexDirection: "column", gap: 4, opacity: dimmed ? 0.65 : 1 }}>
       <HStack gap={6}>
         <span style={{ fontSize: fs(11), color: T.secondary, whiteSpace: "nowrap" }}>{title}</span>
         {detail && <span style={{ fontSize: fs(10), fontFamily: MONO, color: T.tertiary }}>{detail}</span>}
@@ -277,7 +282,7 @@ export function QuotaRow({
                 fontSize: fs(12),
                 fontWeight: 600,
                 fontFamily: MONO,
-                color: low ? rgba(Theme.red) : stale ? T.tertiary : T.primary,
+                color: low ? rgba(Theme.red) : dimmed ? T.tertiary : T.primary,
               }}
             >
               {remainingLabel(pct)}
@@ -290,7 +295,7 @@ export function QuotaRow({
           </>
         )}
       </HStack>
-      {!resetSince && <MiniBar value={pct} tint={low ? rgba(Theme.red) : gradient(tint, stale ? 0.4 : 1)} />}
+      {!resetSince && <MiniBar value={pct} tint={low ? rgba(Theme.red) : gradient(tint, dimmed ? 0.4 : 1)} />}
     </div>
   );
 }
@@ -396,14 +401,16 @@ export function LabeledBadge({ label, value, tint }: { label: string; value: str
 }
 
 /** 平均输出速度、TTFT 中位数两格，只在有样本时出现。 */
-export function perfMetrics(perf: PerfStat | null | undefined, includeTTFT = true): Metric[] {
-  if (!isGenerationOnly(perf) || !(perf.n > 0)) return [];
+export function perfMetrics(perf: PerfStat | null | undefined, includeTTFT = true, speedHelp?: string): Metric[] {
+  if (!perf || !(perf.n > 0)) return [];
   const items: Metric[] = [
     metric(
       "gauge.medium",
-      L("平均输出速度"),
-      Fmt.tps(perf.tps),
-      L("有效请求的输出 token 合计 ÷ 首字后的生成总时长"),
+      (perf.en ?? 0) > 0 ? L("平均输出速度（含等待）") : L("平均输出速度"),
+      Fmt.tps(perf.tps, (perf.estimated ?? 0) > 0),
+      (perf.en ?? 0) > 0
+        ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.n, perf.en)
+        : speedHelp ?? L("输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算", perf.n),
     ),
   ];
   if (includeTTFT && perf.ttft != null) {
@@ -442,4 +449,7 @@ export function Disclosure({
 export function useToggle(initial = false): [boolean, () => void] {
   const [value, setValue] = useState(initial);
   return [value, () => setValue((v) => !v)];
+}
+export function QuotaLoading() {
+  return <HStack gap={8}><span className="spinner" /><span style={{ fontSize: fs(10), color: T.secondary }}>{L("额度更新中…")}</span></HStack>;
 }

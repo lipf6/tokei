@@ -6,7 +6,6 @@ private extension QuotaHistoryTool {
         switch self {
         case .claude: return Theme.claude
         case .codex: return Theme.codex
-        case .kimi: return Theme.kimicode
         case .antigravity: return Theme.gemini
         }
     }
@@ -74,8 +73,7 @@ struct QuotaHistoryView: View {
     }
 
     @ObservedObject private var detail = QuotaDetailRepository.shared
-    @AppStorage("showClaude") private var showClaude = true
-    @State private var selectedTool: QuotaHistoryTool = .claude
+    @State private var tool: QuotaHistoryTool = .claude
     @State private var span: QuotaHistorySpan = .day
     @State private var adjusted: QuotaViewport?
 
@@ -102,22 +100,12 @@ struct QuotaHistoryView: View {
     @State private var antigravityWindow: AntigravityHistoryWindow = .geminiWeek
     @State private var cycleTool: String?
     @State private var antigravityCycleWindow: AntigravityHistoryWindow = .geminiWeek
+    @State private var showEmptyShortWeeks = false
     @State private var expandedCycleHistory: Set<String> = []
 
-    /// 「显示卡片」关掉 Claude Code 后,轨迹页也不再提供 Claude tab。
-    private var quotaHistoryTools: [QuotaHistoryTool] {
-        QuotaHistoryTool.allCases.filter { $0 != .claude || showClaude }
-    }
-
-    /// 选中的工具被开关藏掉时,落到第一个还可见的,免得画出空视图。
-    private var tool: QuotaHistoryTool {
-        quotaHistoryTools.contains(selectedTool) ? selectedTool : (quotaHistoryTools.first ?? .codex)
-    }
-
     /// 有周期数据的工具,固定顺序 —— 免得刷新一次卡片就换个位置。
-    /// 「显示卡片」关掉 Claude Code 时,它的 tab、卡片和找回提示一起撤下。
     private var cycleTools: [String] {
-        let tools = (detail.payload?.cycleIndex.tools ?? []).filter { $0 != "claude" || showClaude }
+        let tools = detail.payload?.cycleIndex.tools ?? []
         return antigravity?.hasMixedUsage == true && antigravityCycleWindows.isEmpty
             ? tools.filter { $0 != "antigravity" } : tools
     }
@@ -166,11 +154,6 @@ struct QuotaHistoryView: View {
             footnote
         }
         .onAppear(perform: measuring ? nil : onLoad)
-        .onAppear {
-            if !quotaHistoryTools.contains(selectedTool), let first = quotaHistoryTools.first {
-                selectedTool = first
-            }
-        }
     }
 
     @ViewBuilder
@@ -396,15 +379,15 @@ struct QuotaHistoryView: View {
     }
 
     /// 拿不到额度读数的工具 —— 周期切不出来,得告诉用户怎么把它找回来。
-    /// 被「显示卡片」关掉的工具不再提示,免得引导用户找回一个他主动藏掉的卡片。
     private var missingTools: [String] {
-        (detail.payload?.missing ?? []).filter { $0 != "claude" || showClaude }
+        detail.payload?.missing ?? []
     }
 
     private func missingHint(_ tool: String) -> String {
         switch tool {
         case "claude":
-            return L("Claude Code 还没有周额度卡片：打开 Claude Desktop 的 Usage 页面即可读到额度。")
+            return L("Claude Code 还没有周额度卡片：可打开 Claude Desktop 的 Usage 页面，")
+                + L("或在设置的「隐私与额度」开启 Claude Code CLI 额度查询。")
         case "grok":
             return L("Grok 还没有额度卡片：登录一次 grok.com 让 Tokei 抓到额度读数。")
         default:
@@ -531,8 +514,11 @@ struct QuotaHistoryView: View {
     ) -> some View {
         let cycles = group.completed
         let expanded = expandedCycleHistory.contains(tool)
-        let visibleCycles = cycles.prefix(expanded ? cycles.count : Self.collapsedCycleLimit)
-        let hiddenCount = max(0, cycles.count - Self.collapsedCycleLimit)
+        let regular = cycles.filter { !$0.isEmptyShortWeek }
+        let emptyCount = cycles.count - regular.count
+        let listed = showEmptyShortWeeks ? cycles : regular
+        let visibleCycles = expanded ? listed : Array(listed.prefix(Self.collapsedCycleLimit))
+        let hiddenCount = max(0, listed.count - Self.collapsedCycleLimit)
         return VStack(alignment: .leading, spacing: 6) {
             Text(cycles.first?.usage_scope == "local" ? L("本机过去几个周期") :
                  group.current != nil ? L("过去几个周期") : L("%@ 过去几个周期", cycleName(tool)))
@@ -585,6 +571,18 @@ struct QuotaHistoryView: View {
                     .fixedSize()
                     .frame(minWidth: 52, alignment: .trailing)
                 }
+            }
+            if emptyCount > 0 {
+                Button {
+                    showEmptyShortWeeks.toggle()
+                    if showEmptyShortWeeks { expandedCycleHistory.insert(tool) }
+                } label: {
+                    Label(showEmptyShortWeeks ? L("隐藏无消耗的短周期") : L("显示 %@ 个无消耗的短周期", emptyCount),
+                          systemImage: showEmptyShortWeeks ? "eye.slash" : "eye")
+                }
+                .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
+                .foregroundStyle(cycleTint(tool))
+                .buttonStyle(.plain)
             }
             if hiddenCount > 0 {
                 Button {
@@ -647,17 +645,15 @@ struct QuotaHistoryView: View {
         return Card(tint: Theme.codex) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 12) {
-                    if showClaude {
-                        dailyStat("Claude Code", data.claude, Theme.claude)
-                    }
+                    dailyStat("Claude Code", data.claude, Theme.claude)
                     dailyStat("Codex", data.codex, Theme.codex)
                     dailyStat("Grok", data.grok, Theme.grok)
-                    dailyStat(L("合计"), (showClaude ? data.claude : 0) + data.codex + data.grok, Theme.tPrimary)
+                    dailyStat(L("合计"), data.claude + data.codex + data.grok, Theme.tPrimary)
                 }
                 if !data.hasRows {
                     dailyEmpty
                 } else {
-                    QuotaDailyChart(data: data, showClaude: showClaude)
+                    QuotaDailyChart(data: data)
                 }
             }
         }
@@ -707,8 +703,8 @@ struct QuotaHistoryView: View {
             }
             Spacer()
             if !span.showsDailyTokens {
-                Picker("", selection: $selectedTool) {
-                    ForEach(quotaHistoryTools) { tool in
+                Picker("", selection: $tool) {
+                    ForEach(QuotaHistoryTool.allCases) { tool in
                         Text(tool.rawValue).tag(tool)
                     }
                 }
@@ -954,7 +950,7 @@ struct QuotaHistoryView: View {
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
+        formatter.dateFormat = "HH:mm"
         return formatter
     }()
 
@@ -975,14 +971,9 @@ struct QuotaHistoryView: View {
 /// 长跨度下画每日真实 token 消耗:额度% 快照只保留 7 天,月/年区间没有曲线可画。
 private struct QuotaDailyChart: View {
     let data: QuotaDailySeries
-    var showClaude = true
-
-    private var visibleBars: [QuotaDailySeries.Bar] {
-        showClaude ? data.bars : data.bars.filter { $0.tool != "Claude Code" }
-    }
 
     var body: some View {
-        Chart(visibleBars) { bar in
+        Chart(data.bars) { bar in
             BarMark(
                 x: .value(L("日期"), bar.day, unit: .day),
                 y: .value("Token", bar.tokens)
@@ -990,8 +981,8 @@ private struct QuotaDailyChart: View {
             .foregroundStyle(by: .value(L("工具"), bar.tool))
         }
         .chartForegroundStyleScale(
-            domain: showClaude ? ["Claude Code", "Codex", "Grok"] : ["Codex", "Grok"],
-            range: showClaude ? [Theme.claude, Theme.codex, Theme.grok] : [Theme.codex, Theme.grok]
+            domain: ["Claude Code", "Codex", "Grok"],
+            range: [Theme.claude, Theme.codex, Theme.grok]
         )
         .chartLegend(position: .top, alignment: .trailing, spacing: 10)
         .chartXAxis {
@@ -1016,7 +1007,7 @@ private struct QuotaDailyChart: View {
         }
         .frame(height: 235)
         .chartOverlay { proxy in
-            DailyHoverOverlay(proxy: proxy, pointsByDay: data.pointsByDay, showClaude: showClaude)
+            DailyHoverOverlay(proxy: proxy, pointsByDay: data.pointsByDay)
         }
     }
 }
@@ -1024,7 +1015,6 @@ private struct QuotaDailyChart: View {
 private struct DailyHoverOverlay: View {
     let proxy: ChartProxy
     let pointsByDay: [Date: QuotaDailyPoint]
-    var showClaude = true
     @State private var selectedDay: Date?
 
     var body: some View {
@@ -1059,12 +1049,10 @@ private struct DailyHoverOverlay: View {
             Text(point.d)
                 .font(.system(size: Theme.fontSize(9.5), weight: .semibold, design: .monospaced))
                 .foregroundStyle(Theme.tPrimary)
-            if showClaude {
-                hoverRow("Claude Code", point.c, Theme.claude)
-            }
+            hoverRow("Claude Code", point.c, Theme.claude)
             hoverRow("Codex", point.x, Theme.codex)
             hoverRow("Grok", point.g, Theme.grok)
-            Text(L("合计 %@", Fmt.grouped(showClaude ? point.total : point.x + point.g)))
+            Text(L("合计 %@", Fmt.grouped(point.total)))
                 .font(.system(size: Theme.fontSize(8.5), design: .monospaced))
                 .foregroundStyle(Theme.tTertiary)
         }

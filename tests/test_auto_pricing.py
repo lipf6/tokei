@@ -1,6 +1,7 @@
 """Automatic public-price verification must stay offline-safe and nonblocking."""
 import contextlib
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -178,9 +179,9 @@ class AutoPricingTests(unittest.TestCase):
         with mock.patch.object(U, "_OFFICIAL_PRICING_DB", {"known": {}}):
             state = self.fresh_state()
             self.assertFalse(U._pricing_refresh_due(state))
-            self.assertTrue(U._pricing_refresh_due(state, ["new-model"]))
-            state["checked_models"] = ["new-model"]
-            self.assertFalse(U._pricing_refresh_due(state, ["new-model"]))
+            self.assertTrue(U._pricing_refresh_due(state, ["new-model-hash"]))
+            state["checked_models"] = ["new-model-hash"]
+            self.assertFalse(U._pricing_refresh_due(state, ["new-model-hash"]))
             self.assertTrue(U._pricing_refresh_due(state, now=time.time() + 86401))
 
     def test_clock_jumps_do_not_disable_checks_forever(self):
@@ -200,7 +201,8 @@ class AutoPricingTests(unittest.TestCase):
         self.assertEqual(kwargs["stdout"], U.subprocess.DEVNULL)
         self.assertEqual(kwargs["start_new_session"], not U._IS_WINDOWS)
         state = json.loads(self.state.read_text())
-        self.assertEqual(state["pending_models"], ["gpt-9.1-terra"])
+        self.assertNotIn("gpt-9.1-terra", self.state.read_text())
+        self.assertEqual(len(state["pending_models"][0]), 64)
 
     def test_windows_worker_does_not_open_a_console_or_use_a_shell(self):
         fd = os.open(self.root / "lock", os.O_RDWR | os.O_CREAT, 0o600)
@@ -272,16 +274,12 @@ class AutoPricingTests(unittest.TestCase):
 
     def test_large_unknown_sets_do_not_refetch_every_five_minutes(self):
         unknown = [f"model-{i:04d}" for i in range(300)]
-        self.state.write_text(json.dumps(dict(self.fresh_state(), pending_models=unknown)))
-        with mock.patch.object(U, "_update_catalog_prices", return_value=0), \
-             mock.patch.object(U, "_update_openai_prices", return_value=None):
-            self.assertEqual(U.update_prices(auto=True), 0)
-        state = json.loads(self.state.read_text())
-        self.assertEqual(state["checked_models"], unknown)
+        state = self.fresh_state()
+        state["checked_models"] = unknown[-256:]
+        state["unknown_signature"] = hashlib.sha256("\n".join(sorted(unknown)).encode()).hexdigest()
         with mock.patch.object(U, "_OFFICIAL_PRICING_DB", {"known": {}}):
-            now = time.time() + 600
-            self.assertFalse(U._pricing_refresh_due(state, unknown, now=now))
-            self.assertTrue(U._pricing_refresh_due(state, unknown + ["brand-new-model"], now=now))
+            self.assertFalse(U._pricing_refresh_due(state, unknown))
+            self.assertTrue(U._pricing_refresh_due(state, unknown + ["brand-new-model"]))
 
     def test_broken_optional_metadata_does_not_break_usage_json(self):
         self.official.write_text('[]')

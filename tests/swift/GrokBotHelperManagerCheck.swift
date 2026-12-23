@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import CryptoKit
 
 private enum TestFailure: Error {
     case assertion(String)
@@ -109,6 +110,8 @@ struct GrokBotHelperManagerCheck {
         setenv("TOKEI_GROK_BOT_PERSISTENT_HELPER", installed.path, 1)
         setenv("TOKEI_GROK_BOT_BUNDLED_HELPER", bundled.path, 1)
         setenv("TOKEI_GROK_BOT_AUTH_MARKER", marker.path, 1)
+        let digest = SHA256.hash(data: old).map { String(format: "%02x", $0) }.joined()
+        let blocked: Set<String> = scenario == "blocked-v2" ? [digest] : []
         let version = scenario.contains("modern") ? 27 : 15
         if scenario == "missing-helper" {
             try FileManager.default.removeItem(at: installed)
@@ -116,7 +119,7 @@ struct GrokBotHelperManagerCheck {
             try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: installed.path)
         }
         let helper = GrokBotHelperManager.resolvedHelperURL(
-            macOSMajorVersion: version)
+            macOSMajorVersion: version, blockedHelperDigests: blocked)
         if ["missing-helper", "invalid-helper"].contains(scenario) {
             try expect(helper == nil, "missing or invalid trusted helper must never fall back to the app bundle")
             try expect(try Data(contentsOf: marker) == grant, "missing helper must not erase prior consent")
@@ -124,7 +127,7 @@ struct GrokBotHelperManagerCheck {
         }
         try expect(try Data(contentsOf: installed) == old, "resolving must preserve trusted helper bytes")
         try expect(try Data(contentsOf: marker) == grant, "existing authorization must be retained")
-        if ["unrecognized-v2", "unsafe-modern-v2", "protocol4-modern"].contains(scenario) {
+        if ["blocked-v2", "unrecognized-v2", "unsafe-modern-v2", "protocol4-modern"].contains(scenario) {
             try expect(helper == nil, "a known unsafe helper must not run in the background")
             try expect(GrokBotHelperManager.isBackgroundAccessBlocked, "collector fallback must be blocked")
             try expect(GrokBotHelperManager.needsReauthorization, "manual upgrade must be discoverable")

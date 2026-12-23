@@ -9,7 +9,6 @@ Tokei 主要读取本地 AI 工具日志，统计 token 用量与成本。额度
 | 工具 | 日志路径 | 格式 |
 |------|---------|------|
 | Claude Code | `~/.claude/*/*.jsonl` | JSONL, `type=assistant` 行含 `message.usage` |
-| Codex | `~/.codex/{sessions,archived_sessions}/**/rollout-*.jsonl[.zst]` | JSONL 或 zstd 压缩 JSONL，`token_count` 用量事件 |
 | Gemini / Antigravity CLI | `~/.gemini/antigravity-cli/conversations/*.db`、`~/.gemini/*/chats/session-*.json`、`${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/antigravity-acp/conversations/*.db`、Orca 应用数据目录下的 `agy-sessions/*/conversations/*.db` | SQLite (`gen_metadata` protobuf) / JSON (`messages[].tokens`) |
 | Grok Build | `${GROK_HOME:-~/.grok}/logs/unified.jsonl`、`sessions/*/*/{summary,signals,usage}.json`、`agent-host*/sessions/*/usage.json` | 逐调用事件、会话指标和逐轮用量 |
 | Grok Bot | `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob` | JSON 快照；会话、消息、响应、工具调用、时间 |
@@ -18,7 +17,7 @@ Tokei 主要读取本地 AI 工具日志，统计 token 用量与成本。额度
 | Qoder CLI | `~/.qoder/projects/**/*.jsonl` | JSONL, 会话/调用/工具/时长；文本量估算 Token |
 | Qoder CN | `~/.qoder-cn/projects/**/*.jsonl` | 与 Qoder CLI 同格式同口径，单独成键 `qodercli_cn`；内置路由不落 token 时只记 Credits |
 | Hermes | `~/.hermes/state.db` + `~/.hermes/profiles/*/state.db` | SQLite, `session_model_usage*` 用量表，回退 `sessions` 表 |
-| OpenClaw | `~/.openclaw/state/openclaw.sqlite` + agent SQLite；兼容旧 JSONL | SQLite/JSONL 用量 + SQLite 任务；支持 `event_zstd` 压缩事件 |
+| OpenClaw | `~/.openclaw/state/openclaw.sqlite` + agent SQLite；兼容旧 JSONL | SQLite/JSONL 用量 + SQLite 任务 |
 | Pi Coding Agent CLI | `~/.pi/agent/sessions/<project>/*.jsonl` | JSONL, `message.usage` |
 | Prime Agent | `~/.prime/agent/sessions/*.jsonl` + `session-artifacts/**/**/*.jsonl` | JSONL, assistant `message.usage` |
 | WorkBuddy | `~/.workbuddy/projects/<project>/*.jsonl` | JSONL, `message.usage` / `providerData.usage` |
@@ -71,16 +70,6 @@ Tokei 主要读取本地 AI 工具日志，统计 token 用量与成本。额度
 `event_msg/token_count` 仍兼容。双写时抵扣对应的旧快照，跨增量扫描保存待抵扣状态。
 压缩上下文调用也计入；压缩后的上下文大小不当作一次调用用量。主卡片、Dashboard、
 回顾及额度历史的 token 总量都不重复加缓存或推理字段。
-
-经喜鹊路由组（如 `group/smart-split`）发起的请求，使用 Codex 的原始
-`response_id`、会话 ID 关联本机 `~/.config/magpie/usage.jsonl`，优先按回包的
-`served` 模型归属，缺失时使用喜鹊记录的具体上游 `model`。用量仍取 Codex 日志，
-不叠加喜鹊用量，也不将喜鹊自己的路由分类调用计入 Codex。模型明细、费用估算、
-小时统计及速度统计均随真实模型归属更新，工具分类仍为 Codex。
-
-旧缓存仅重读包含路由组的会话，按原响应去重后替换对应来源的账本贡献。喜鹊日志
-晚到时直接补正事件缓存；已确认的模型在喜鹊日志缺失后仍保留。无法关联的请求显示
-“路由模型未识别”，不根据当前路由配置猜测；缺少原始会话或喜鹊记录的历史无法保证还原。
 
 Codex 的子代理和分叉 rollout 可能重放父任务历史。Tokei 使用 `session_meta.id`
 识别当前会话,再从 `forked_from_id` 或
@@ -337,7 +326,7 @@ DeepSeek Harness 的 `provider=deepseek-official`，以及 OpenCode 明确记录
 - 高峰为北京时间周一至周五 09:00–12:00、14:00–18:00，其余时段为非高峰。
 - Flash 兼容 `deepseek-flash`、`deepseek-v4.1-flash`、旧 V4 Flash 和 vision-exp 名称；Pro 不在 9 月 14 日切换为 Flash。
 - 价格来自[官方人民币表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，新切点依据[9 月 10 日公告](https://www.deepseek.com/en/news/deepseek-v4-1-flash/)。历史表独立保留，不用新价反算旧调用。
-- `cost` 始终表示美元，`cost_cny` 表示人民币。官方人民币费用不再重复计入美元字段；汇总、明细、分享图和同步按币种分别累计，没有汇率换算。
+- `cost` 始终表示美元，`cost_cny` 表示人民币。官方人民币费用不再重复计入美元字段；汇总、明细、分享图和同步按币种分别累计，没有汇率换算。macOS 回顾和年度小票的美元展示规则见第 8 节。
 - Harness 与 OpenCode 的计费缓存版本升级，仍有原始日志的记录重新核算。仅剩旧账本且无法确认渠道和请求时间的历史费用保留原美元记录，不猜测兑换或重新定价。
 - 聚合行可能包含同模型的官方与第三方调用，保留两币种金额，不以聚合 token 重算。此类行不展示可能误导的渠道单价。
 - 其他工具仍保留各自日志/渠道计价路径；缺乏官方渠道身份的记录不会强制改为人民币。
@@ -391,29 +380,6 @@ Tokei 将每行 `cost-state` 换算成一段用量。
 缓存写入价格两档:
 - `write5m` = OpenRouter 的 `cache_write` 价(5 分钟 TTL)
 - `write1h` = Anthropic 为 `2 × input_price`(1 小时 TTL)
-
-单次消息先按模型计算 Token 费用，包含适用的长提示费率。Fable 5.2 消息标记为 Fast 时，Token 费用乘以 2。网页搜索另按每次 $0.01 计入。
-
-### Claude Code 侧调用（cost-state）
-
-Claude Code 的部分辅助调用没有单独的 `type=assistant` 用量行，例如 Haiku 处理网页搜索和读取、主模型压缩上下文。
-
-会话结束时，Claude Code 将这些用量写入 `cost-state` 的 `modelUsage`，按模型保存整个会话的 Token、缓存档位、搜索次数和估算费用。续聊时从上次记录恢复后继续累加。
-
-Tokei 将每行 `cost-state` 换算成一段用量。
-
-```
-本段增量 = 这一行 − 上一行            （任一数值回落 → 视为重新计数，整行即本段）
-本段已记 = 本段内 assistant 消息用量  （主会话文件按行号；同会话 subagents/*.jsonl 按时间）
-侧调用   = max(0, 本段增量 − 本段已记)，逐个模型、逐个字段
-成本     = 按价格表计 Token + 搜索次数 × $0.01（消息和侧调用分别计入）
-```
-
-- 每段按模型生成事件，以本段最后一条带时间戳的记录归日。缓存写先扣除消息已记录的 5 分钟和 1 小时用量，再对剩余部分计价。
-- 长提示费率取决于单次请求。对有长提示费率的模型，侧调用优先用 Claude Code 的有效 `costUSD` 增量扣除消息费用，缺少有效差值时按基础费率估算。
-- 账本沿用主会话文件的来源标识，重复结算行的增量为 0。
-- 「按模型」的搜索次数来自 `cost-state` 和消息里的 `web_search_requests`，按上述规则去重。网页读取次数只来自模型消息的 `web_fetch_requests`。仅记录工具调用和结果的 WebFetch 日志无法归属到处理网页的模型。
-- 会话还没结束（没有 cost-state）时看不到侧调用，结束后下一轮扫描补上。
 
 ### Codex 成本公式
 
@@ -534,11 +500,10 @@ OpenAI 给 Codex 的 fallback 额度:常规高级模型额度见底后,会话切
   不吃 `gpt-5.5` 兜底;展示名为 `Luna Reserve` 而非裸 `GPT`
 - 主用量/Daily/回顾/项目足迹均扣除 Reserve 部分,互不重叠
 
-重置卡优先通过本机 Codex App Server 的 `account/rateLimits/read` RPC 读取（复用已安装的
-`codex` 二进制，登录 Token 不经由 Tokei 暴露）；App Server 不可用时回退到 legacy 的
-`/backend-api/wham/rate-limit-reset-credits` 接口，使用当前 Codex 登录态只读查询。
-本地仅缓存可用数量和到期时间，不保存卡片 ID、邀请信息或个人资料；成功后每小时重查一次，最近一张卡到期 1 分钟后可提前重查。
-请求失败后从本次尝试起计时，1 小时后再试。展开列表显示上次成功查询的时间。未登录或仅使用 API Key 时不请求；401/403 静默隐藏或沿用未过期缓存，
+重置卡使用当前 Codex 登录态只读查询
+`/backend-api/wham/rate-limit-reset-credits`。本地仅缓存可用数量和到期时间，不保存卡片
+ID、邀请信息或个人资料；每天最多自动查询一次，最近一张卡到期后立即更新，失败后
+6 小时再试。未登录或仅使用 API Key 时不请求；401/403 静默隐藏或沿用未过期缓存，
 Codex 刷新登录 Token 后立即重试。
 
 ### Kimi Code(usages)
@@ -638,28 +603,6 @@ Keychain 查询，授权失效时静默降级。成功结果缓存 5 分钟，�
 
 千问办公首版只有绝对积分时不加入以百分比为口径的菜单栏额度源，额度在独立卡片展示。
 
-### Kimi Code（官方额度，需联网，默认开启）
-
-使用本机 Kimi Code 登录态查询官方额度，默认开启。可通过设置页「Kimi 实时额度查询」
-开关关闭，也可使用配置或环境变量：
-
-- `~/.tokei/config.json` 中 `kimi_live_quota_enabled: false`
-- `TOKEI_KIMI_LIVE_QUOTA=0` 关闭；`TOKEI_KIMI_LIVE_QUOTA=1` 强制开启（优先于 config）
-
-开启后，Tokei 读取 `${KIMI_CODE_HOME:-~/.kimi-code}/credentials/kimi-code.json` 中的
-OAuth 凭据；access token 临期时先用 refresh token 自动续期并原子写回凭据文件（带文件锁，
-与其他进程协调，若凭据已被别的进程刷新则直接复用），再请求
-`GET https://api.kimi.com/coding/v1/usages`（校验重定向目标仍为该地址，响应上限 256 KB）。
-
-额度口径：
-
-- `weekly` — 周额度已用 / 上限与重置时间
-- `limits` — 各限额窗口明细（如 5 小时窗口），含名称、窗口长度、已用 / 上限与重置时间
-- `extra_usage` — `boosterWallet` 的 Extra Usage 余额与月度限额（仅 BOOSTER 类型且余额为正时展示）
-
-成功结果缓存 5 分钟；查询失败时最多沿用 24 小时内的缓存并标记为过期来源，
-未登录时静默降级，不影响本地 Token 统计。
-
 ### Qoder(credit)
 
 从 QoderWork 日志 `main.log` 中提取 `userQuota`:
@@ -681,6 +624,15 @@ OAuth 凭据；access token 临期时先用 refresh token 自动续期并原子�
 | `year` | 本年 |
 
 同一条记录可能同时属于多个区间(如今天的数据同时计入 today / week / month / year)。
+
+Claude、Codex（含 Reserve）和 Gemini 采用入账时的本地日期和小时。设备切换时区后，
+采集器以上次保存到账本的扫描时间为分界。重新读取分界前的请求时沿用原时区，
+之后的请求按新时区入账。这样，同一笔用量不会因为换了时区就多算一天。
+有时区数据库时按请求当时的夏令时规则换算，否则沿用记录的 UTC 偏移。
+额度周期仍按绝对时间选取请求。时区变更记录仅保存在本机，不随设备快照同步。
+
+旧账本首次采用当前时区。对于升级前已经跨日重复的记录，采集器不会仅凭相邻日期
+或相同的 token 数量自动删除历史用量。修复这类记录需要对照原始日志和历史快照。
 
 ---
 
@@ -716,9 +668,10 @@ session_total = input + output + cache_read + cache_write
 - 当前周优先匹配 Antigravity 返回的重置时刻。同一个有消耗的窗口在一次短暂的零用量读数前后都被观测到时，历史统计仍把这段用量计入同一周。
 - 临时刷新失败时，同一窗口最近一小时的缓存可以带「上次读到」时间展示额度条。有效的新读数到达后恢复容量估算。
 - 周期统计、预测和额度轨迹与现有周额度口径保持一致，仅记录 Gemini、Claude/GPT 的周额度；官方单列 Argon 周额度时，Argon 用量从共享 Gemini 池中分离。
-- 周期 Token 与 API 成本仅统计本机 Antigravity conversation DB 的生成事件，排除 Gemini CLI JSON/JSONL。按会话与事件身份去重，以秒级时间戳精确截取 `[周期开始, min(周期结束, 当前秒 + 1))`。
+- 周期 Token 与 API 成本仅统计本机 Antigravity conversation DB 的生成事件，排除 Gemini CLI JSON/JSONL。存在响应 ID（`gen_metadata` 中 `field 4.7`）时优先按响应 ID 跨分叉会话去重，缺失时回退为按会话与事件身份去重，以秒级时间戳精确截取 `[周期开始, min(周期结束, 当前秒 + 1))`。
 - 输入计数已含缓存读取，Token 总数为 `input + output + thoughts`，缓存不再重复相加。费用沿用各事件模型的当前价格。
-- `antigravity_quota_usage.json` 仅保留事件身份哈希、时间、模型与 Token 元数据，独立于合并 Gemini 账本，避免重复计入全局统计；源数据清理后仍可重算最近约一年的周期，价格更新也可重新计价。
+- `antigravity_quota_usage.json` 仅保留事件身份哈希、时间、模型与 Token 元数据，独立于合并 Gemini 账本，避免重复计入全局统计；源数据清理后仍可重算最近约一年的周期，价格更新也可重新计价。合并 Gemini 账本中 Antigravity DB 也使用同一份去重后的事件快照，避免分叉会话重复复制父库历史时被多次累加。
+- 升级时按旧会话和事件标识核对仍可读取的原始记录，只有能对应到同一响应 ID 的记录才会合并。已清理的会话缺少响应 ID 时，即使同一秒内的模型和 Token 数相同也保留，原库恢复后再核对。历史汇总已无来源明细的日期不会强制调低。
 - 「额度用满时本机约」按 `本机已记录 Token / 账号已用额度百分比 × 100` 折算，API 成本同理。假设本机在当期的消耗占比和模型组合保持稳定。跨设备无法核验同一账号时，即使选择「全部」也仅预测本机的贡献，其他设备的消耗不计入这项预测。
 - Antigravity 有非零有效额度读数和已记录用量就直接估算，不设 3% 起算门槛；读数过期、用量为零或结果超出数值范围时不显示估算。无法归属的非零用量仅使已记录用量标注为近似，不关闭整个额度池的预测；零 Token 记录不影响完整性。不同周额度池的百分比互不合并。
 
@@ -728,3 +681,42 @@ session_total = input + output + cache_read + cache_write
 - 本周期沿用额度轨迹的当前周期，以实际重置时间匹配（容差 120 秒），不能用自然周汇总代替。Claude、Codex 使用周周期，Grok 使用账号的周/月周期。本机模式只取周期设备明细中的本机部分，全部设备模式取周期合计；未知设备归属不冒充本机用量。
 - Gemini / Antigravity 的今日用量沿用合并卡片；本周期只合计本机 Antigravity 各个当前周额度池，不含 5 小时窗口及 Gemini CLI。缺少任何已知周额度池的周期记录时显示「—」，不把部分合计作为完整用量。
 - 缺失、过期或不匹配的周期显示「—」，已确认的零用量显示 `0`，近似周期保留 `≈` 标记。Mac 双用量按来源顺序取前两项，单用量取最大的工具，悬停显示精确数值；Windows 在托盘悬停提示中显示，过长时使用紧凑数值以适应系统长度限制。
+
+## 8. 年度小票（Wrapped）
+
+年度小票只读本机数据，不联网。采集器用 `--dashboard --period <年份>` 输出一个自然年（本地公历 1 月 1 日至 12 月 31 日）的数据，token 口径与第 7 节相同：先按工具、按天与持久账本取高水位，再汇总。相比其他周期，年份周期多出这些字段，旧版本保存的数据没有它们时，对应的发现会直接省略：
+
+| 字段 | 含义 |
+|---|---|
+| `tool_months` | 每个工具 12 个月的 token，与 `tool_tokens` 同一口径，各月相加等于全年 |
+| `story.today` | 生成数据时的本地日期，用来判断「本月至今」和同期对比的截止日 |
+| `story.previous_year` | 上一年的全年 token 与活跃天数，以及截至去年同月同日的 token 与活跃天数（2 月 29 日对应去年 2 月 28 日） |
+| `wrapped_years` | 有用量的年份，供年份选择器使用（所有周期都输出） |
+
+### 发现的规则
+
+同一份数据、同一组设置，印出来的小票永远相同。
+
+- **最猛的一天 / 平日**：单日 token 峰值 ÷ 有用量日子的中位数。天数为偶数时取中间两个值的平均数，保留小数再计算倍数。有用量的日子不足 14 天，或中位数为 0 时不计算。峰值并列取较早的一天。
+- **最忙的月份**：token 最多的月份及其占全年的比例，并列取较早的月份；该月尚未结束时标注「本月至今」。
+- **编程人格**：每个候选都有阈值，超过阈值最多的胜出，并列按下列顺序，都不达标则为「稳健派」。夜猫子：22:00–04:59 的 token ≥ 30%；早起鸟：05:00–08:59 ≥ 12%；周末战士：周末 ≥ 30%；模型探索家：用过 ≥ 8 个模型；工具死忠：单一工具 ≥ 80%（且工具明细覆盖全年）；马拉松选手：最长连续 ≥ 30 天。只有全部 token 都有小时记录时才评选夜猫子和早起鸟。缺少部分小时记录时，图表注明覆盖率。代理可以自动运行，使用时段不代表个人工作时长或作息。
+- **领先工具更替**：按 `tool_months` 找每个月 token 最多的工具。一个月的 token 不到全年的 2%，或第一名并列时，该月不计。只有相邻两个自然月都有明确的领先者且不同，才算一次更替，小票显示最近的一次；至少两个月连续、有效且都是同一个工具领先时显示「连续领跑」。不会跨过空月、并列月份或用量太少的月份推断连续领跑。
+- **输出与缓存复用**：输出 token 是各模型输出之和，推理只算一次（Codex、OpenClaw、Muse Code 的推理已含在输出里）；缓存复用是缓存读取占已知明细 token 的比例。明细不足全年时，明细页标注覆盖率，封面、总结和分享文案不采用缺少完整明细的输出或缓存比例。GitHub Copilot 只有输出，小票页脚保留「仅输出」。
+- **项目专注度**：前两个项目的 token ÷ 全部归属到项目的 token（分母包含未列出的长尾项目）。只有一个项目时显示「全在一个项目里」，没有项目归属时整张省略。旧数据缺少项目总量、又无法确认名单完整时，只展示可查到的数量，不计算比例。
+- **与去年对比**：已结束的年份与上一年全年比较；进行中的年份与去年同期（截至去年同月同日）比较。上一年没有可用的 token 或活跃天数基数时不作比较。若上一年的记录从 2 月或更晚开始，月份页注明起始日期并省略增减幅度。1 月已有记录也不能保证历史从未中断。
+- **开篇的发现**按顺序取第一个成立的：与去年相比变化 ≥ 25%；最猛的一天 ≥ 平日 3 倍；最忙的月份占全年 ≥ 25%（且至少 3 个月有用量）；缓存复用 ≥ 60%；前两个项目 ≥ 75%（且至少 2 个项目）；否则为全年 token 总量。
+
+### 金额
+
+macOS 回顾卡片和两端的年度小票均以美元显示费用，写作 `US$1,234.56`，不随界面语言或系统地区变化。数据仍沿用第 5 节的 `cost`（美元）与 `cost_cny`（人民币）两个字段，底层记录和 token 不变，小票仅将美元计入展示金额：
+
+- 人民币计价的用量没有对应的美元记录，因此不换算、不改标为美元、不与美元相加。
+- 同一年里既有美元又有人民币记录时，美元合计标为「API 估算小计（部分）」，并且不显示「账单最高的模型」、咖啡换算、费用徽章和基于费用的调侃。模型 token 或费用明细与全年的合计不符时，也不显示费用排名。
+- 完全没有美元记录但有人民币费用时显示「暂无美元数据」，不显示为 0。
+- 开启「隐藏费用」后，金额、费用排名、咖啡换算、费用类徽章都不会出现；徽章数也不计入费用类（按 12 类计），总结小票里选中的费用项会自动换成其他数据。
+
+### 已知限制
+
+- 小票统计本机工具和已缓存的 Cursor 账号用量。Cursor 的账号记录已包含多台设备的用量，按自然年只计一次，参与工具和模型排行、每日和每月用量、时段和费用统计。Cursor 用量不归入具体项目，也不写入各设备的工具账本或同步快照。其他设备的本地工具数据不并入小票。
+- 人民币费用没有换算为美元，所以含人民币记录的年份只能给出美元小计。
+- 年份选择器列出持久账本和现存日志中有正数 token 的年份，并保留默认年份。1 月默认打开上一年。

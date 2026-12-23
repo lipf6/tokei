@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import CryptoKit
 
 enum GrokBotHelperManager {
     /// 5：所有 macOS 的后台读取均禁止进程交互，保留历史授权。
@@ -14,8 +15,15 @@ enum GrokBotHelperManager {
     private static var cachedHelperURL: URL?
     private static var resolvedOnce = false
     private static var backgroundAccessBlocked = false
+    // v1.0.48 官方 Universal 助手缺少旧系统的进程级交互保护。
+    // 精确识别问题产物，保留其他已授权助手的文件与钥匙串 ACL。
+    static let unsafeLegacyHelperDigests: Set<String> = [
+        "1525a5c064142306f108097b68fa2b785d7215f127e8c6c44fdb55994fc3cc9e",
+    ]
+
     static func resolvedHelperURL(
-        macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+        blockedHelperDigests: Set<String> = unsafeLegacyHelperDigests
     ) -> URL? {
         resolutionLock.lock()
         let resolved: URL?
@@ -29,7 +37,9 @@ enum GrokBotHelperManager {
                 let unsafe: Bool
                 if (installedVersion ?? 0) < 3 {
                     unsafe = (try? Data(contentsOf: installed)).map {
-                        !$0.containsLegacyKeychainSuppression
+                        blockedHelperDigests.contains(SHA256.hash(data: $0).map {
+                            String(format: "%02x", $0)
+                        }.joined()) || !$0.containsLegacyKeychainSuppression
                     } ?? true
                 } else {
                     // Protocols 3/4 suppressed interaction only before macOS 26.
@@ -215,7 +225,8 @@ enum GrokBotHelperManager {
 private extension Data {
     /// Protocols 1/2 predate capability reporting. Their dedicated bridge had
     /// one Keychain read path. A build without this import cannot suppress the
-    /// legacy ACL prompt, including re-signed and single-architecture builds.
+    /// legacy ACL prompt. This also detects re-signed and single-arch v1.0.48
+    /// helpers whose whole-file digest differs from the official Universal DMG.
     var containsLegacyKeychainSuppression: Bool {
         range(of: Data("_SecKeychainSetUserInteractionAllowed\0".utf8)) != nil
     }

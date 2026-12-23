@@ -6,11 +6,10 @@ struct QuotaCapture {
     var claudeWeekRemaining: Double?
     var claudeFableWeekRemaining: Double?
     var codexWeekRemaining: Double?
-    var kimiFiveHourRemaining: Double?
-    var kimiWeekRemaining: Double?
+    var codexReadingAt: Int?
+    var codexWeekResetAt: Int?
     var claudeModelTotals: [String: Int]
     var codexModelTotals: [String: Int]
-    var kimiModelTotals: [String: Int]
     var antigravityRemaining: [String: Double]
 
     init(
@@ -18,22 +17,20 @@ struct QuotaCapture {
         claudeWeekRemaining: Double? = nil,
         claudeFableWeekRemaining: Double? = nil,
         codexWeekRemaining: Double? = nil,
-        kimiFiveHourRemaining: Double? = nil,
-        kimiWeekRemaining: Double? = nil,
+        codexReadingAt: Int? = nil,
+        codexWeekResetAt: Int? = nil,
         claudeModelTotals: [String: Int] = [:],
         codexModelTotals: [String: Int] = [:],
-        kimiModelTotals: [String: Int] = [:],
         antigravityRemaining: [String: Double] = [:]
     ) {
         self.claudeFiveHourRemaining = claudeFiveHourRemaining
         self.claudeWeekRemaining = claudeWeekRemaining
         self.claudeFableWeekRemaining = claudeFableWeekRemaining
         self.codexWeekRemaining = codexWeekRemaining
-        self.kimiFiveHourRemaining = kimiFiveHourRemaining
-        self.kimiWeekRemaining = kimiWeekRemaining
+        self.codexReadingAt = codexReadingAt
+        self.codexWeekResetAt = codexWeekResetAt
         self.claudeModelTotals = claudeModelTotals
         self.codexModelTotals = codexModelTotals
-        self.kimiModelTotals = kimiModelTotals
         self.antigravityRemaining = antigravityRemaining
     }
 }
@@ -43,36 +40,10 @@ private struct QuotaHistoryState: Codable {
     var points: [QuotaHistoryPoint] = []
     var lastClaudeModelTotals: [String: Int] = [:]
     var lastCodexModelTotals: [String: Int] = [:]
-    var lastKimiModelTotals: [String: Int] = [:]
     var hasClaudeBaseline = false
     var hasCodexBaseline = false
-    var hasKimiBaseline = false
     var claudeBaselineDay: Int?
     var codexBaselineDay: Int?
-    var kimiBaselineDay: Int?
-
-    private enum CodingKeys: String, CodingKey {
-        case version, points, lastClaudeModelTotals, lastCodexModelTotals, lastKimiModelTotals
-        case hasClaudeBaseline, hasCodexBaseline, hasKimiBaseline
-        case claudeBaselineDay, codexBaselineDay, kimiBaselineDay
-    }
-
-    init() {}
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        points = try container.decodeIfPresent([QuotaHistoryPoint].self, forKey: .points) ?? []
-        lastClaudeModelTotals = try container.decodeIfPresent([String: Int].self, forKey: .lastClaudeModelTotals) ?? [:]
-        lastCodexModelTotals = try container.decodeIfPresent([String: Int].self, forKey: .lastCodexModelTotals) ?? [:]
-        lastKimiModelTotals = try container.decodeIfPresent([String: Int].self, forKey: .lastKimiModelTotals) ?? [:]
-        hasClaudeBaseline = try container.decodeIfPresent(Bool.self, forKey: .hasClaudeBaseline) ?? false
-        hasCodexBaseline = try container.decodeIfPresent(Bool.self, forKey: .hasCodexBaseline) ?? false
-        hasKimiBaseline = try container.decodeIfPresent(Bool.self, forKey: .hasKimiBaseline) ?? false
-        claudeBaselineDay = try container.decodeIfPresent(Int.self, forKey: .claudeBaselineDay)
-        codexBaselineDay = try container.decodeIfPresent(Int.self, forKey: .codexBaselineDay)
-        kimiBaselineDay = try container.decodeIfPresent(Int.self, forKey: .kimiBaselineDay)
-    }
 }
 
 final class QuotaHistoryStore: ObservableObject {
@@ -85,9 +56,6 @@ final class QuotaHistoryStore: ObservableObject {
     private let retentionSeconds: Int
     private let persistenceQueue = DispatchQueue(label: "tokei.quotaHistory.persistence", qos: .utility)
     private var state: QuotaHistoryState
-    private let saveQueue = DispatchQueue(label: "tokei.quota-history-save")
-    private var saveWorkItem: DispatchWorkItem?
-    private var terminateObserver: NSObjectProtocol?
 
     init(
         fileURL: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -98,20 +66,6 @@ final class QuotaHistoryStore: ObservableObject {
         retentionSeconds = max(24, retentionHours) * 60 * 60
         state = Self.loadState(from: fileURL)
         snapshot = QuotaHistorySnapshot(sortedPoints: state.points.sorted { $0.timestamp < $1.timestamp })
-        // 防抖窗口内退出最多丢几秒数据,退出前做最后一次同步落盘兜底。
-        // 用字符串通知名,本文件被测试单独编译时不依赖 AppKit。
-        terminateObserver = NotificationCenter.default.addObserver(
-            forName: Notification.Name("NSApplicationWillTerminateNotification"),
-            object: nil, queue: nil
-        ) { [weak self] _ in
-            self?.flushPendingSave()
-        }
-    }
-
-    deinit {
-        if let terminateObserver {
-            NotificationCenter.default.removeObserver(terminateObserver)
-        }
     }
 
     func record(_ capture: QuotaCapture, at date: Date = Date()) {
@@ -138,12 +92,6 @@ final class QuotaHistoryStore: ObservableObject {
             baselineDay: state.codexBaselineDay,
             currentDay: day
         )
-        let kimiBaseline = prepareBaseline(
-            previous: state.lastKimiModelTotals,
-            hasBaseline: state.hasKimiBaseline,
-            baselineDay: state.kimiBaselineDay,
-            currentDay: day
-        )
         let claudeActivity = activity(
             current: capture.claudeModelTotals,
             previous: claudeBaseline.previous,
@@ -153,11 +101,6 @@ final class QuotaHistoryStore: ObservableObject {
             current: capture.codexModelTotals,
             previous: codexBaseline.previous,
             hasBaseline: codexBaseline.hasBaseline
-        )
-        let kimiActivity = activity(
-            current: capture.kimiModelTotals,
-            previous: kimiBaseline.previous,
-            hasBaseline: kimiBaseline.hasBaseline
         )
 
         let nextClaudeBaseline = updatedBaseline(
@@ -180,27 +123,16 @@ final class QuotaHistoryStore: ObservableObject {
         state.hasCodexBaseline = nextCodexBaseline.hasBaseline
         state.codexBaselineDay = nextCodexBaseline.day
 
-        let nextKimiBaseline = updatedBaseline(
-            current: capture.kimiModelTotals,
-            prepared: kimiBaseline,
-            existingDay: state.kimiBaselineDay,
-            currentDay: day
-        )
-        state.lastKimiModelTotals = nextKimiBaseline.totals
-        state.hasKimiBaseline = nextKimiBaseline.hasBaseline
-        state.kimiBaselineDay = nextKimiBaseline.day
-
         let incoming = QuotaHistoryPoint(
             timestamp: minute,
             claudeFiveHourRemaining: normalized(capture.claudeFiveHourRemaining),
             claudeWeekRemaining: normalized(capture.claudeWeekRemaining),
             claudeFableWeekRemaining: normalized(capture.claudeFableWeekRemaining),
             codexWeekRemaining: normalized(capture.codexWeekRemaining),
-            kimiFiveHourRemaining: normalized(capture.kimiFiveHourRemaining),
-            kimiWeekRemaining: normalized(capture.kimiWeekRemaining),
+            codexReadingAt: capture.codexReadingAt,
+            codexWeekResetAt: capture.codexWeekResetAt,
             claudeActivity: claudeActivity,
             codexActivity: codexActivity,
-            kimiActivity: kimiActivity,
             antigravityRemaining: normalizedWindows(capture.antigravityRemaining)
         )
 
@@ -208,12 +140,9 @@ final class QuotaHistoryStore: ObservableObject {
             incoming.claudeWeekRemaining != nil ||
             incoming.claudeFableWeekRemaining != nil ||
             incoming.codexWeekRemaining != nil ||
-            incoming.kimiFiveHourRemaining != nil ||
-            incoming.kimiWeekRemaining != nil ||
             incoming.antigravityRemaining != nil ||
             !incoming.claudeActivity.isEmpty ||
-            !incoming.codexActivity.isEmpty ||
-            !incoming.kimiActivity.isEmpty
+            !incoming.codexActivity.isEmpty
 
         if hasUsefulData {
             if let last = next.last, last.timestamp >= minute {
@@ -237,9 +166,9 @@ final class QuotaHistoryStore: ObservableObject {
         if changed {
             snapshot = QuotaHistorySnapshot(sortedPoints: next)
         }
-        if changed || nextClaudeBaseline.changed || nextCodexBaseline.changed || nextKimiBaseline.changed {
+        if changed || nextClaudeBaseline.changed || nextCodexBaseline.changed {
             state.points = points
-            scheduleSave()
+            saveState()
         }
     }
 
@@ -268,14 +197,6 @@ final class QuotaHistoryStore: ObservableObject {
             fputs("Tokei quota history load failed: \(error)\n", stderr)
             return QuotaHistoryState()
         }
-    }
-
-    func flushPendingSave() {
-        flushPendingWrites()
-    }
-
-    private func scheduleSave() {
-        saveState()
     }
 
     private func saveState() {
@@ -365,19 +286,17 @@ final class QuotaHistoryStore: ObservableObject {
             incoming.claudeWeekRemaining ?? existing.claudeWeekRemaining
         merged.claudeFableWeekRemaining =
             incoming.claudeFableWeekRemaining ?? existing.claudeFableWeekRemaining
-        merged.codexWeekRemaining =
-            incoming.codexWeekRemaining ?? existing.codexWeekRemaining
-        merged.kimiFiveHourRemaining =
-            incoming.kimiFiveHourRemaining ?? existing.kimiFiveHourRemaining
-        merged.kimiWeekRemaining =
-            incoming.kimiWeekRemaining ?? existing.kimiWeekRemaining
+        if let remaining = incoming.codexWeekRemaining {
+            merged.codexWeekRemaining = remaining
+            merged.codexReadingAt = incoming.codexReadingAt
+            merged.codexWeekResetAt = incoming.codexWeekResetAt
+        }
         if let windows = incoming.antigravityRemaining {
             merged.antigravityRemaining = (existing.antigravityRemaining ?? [:])
                 .merging(windows) { _, latest in latest }
         }
         merged.claudeActivity = mergeActivity(existing.claudeActivity, incoming.claudeActivity)
         merged.codexActivity = mergeActivity(existing.codexActivity, incoming.codexActivity)
-        merged.kimiActivity = mergeActivity(existing.kimiActivity, incoming.kimiActivity)
         return merged
     }
 

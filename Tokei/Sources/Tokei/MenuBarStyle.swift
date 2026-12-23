@@ -81,7 +81,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     case kimi5h
     case kimiSubscription
     case grok
-    case kimi
     case antigravityGeminiWeek
     case antigravityGemini5h
     case antigravityClaudeGPTWeek
@@ -104,7 +103,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return "Kimi 5h"
         case .kimiSubscription: return L("Kimi 订阅")
         case .grok: return "Grok"
-        case .kimi: return L("Kimi 周")
         case .antigravityGeminiWeek: return L("Gemini 周")
         case .antigravityGemini5h: return "Gemini 5h"
         case .antigravityClaudeGPTWeek: return L("Claude/GPT 周")
@@ -124,7 +122,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return "menuBarQuotaKimi5h"
         case .kimiSubscription: return "menuBarQuotaKimiSubscription"
         case .grok: return "menuBarQuotaGrok"
-        case .kimi: return "menuBarQuotaKimi"
         case .antigravityGeminiWeek: return "menuBarQuotaAntigravityGeminiWeek"
         case .antigravityGemini5h: return "menuBarQuotaAntigravityGemini5h"
         case .antigravityClaudeGPTWeek: return "menuBarQuotaAntigravityClaudeGPTWeek"
@@ -142,24 +139,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         let ud = UserDefaults.standard
         if ud.object(forKey: defaultsKey) == nil { return defaultEnabled }
         return ud.bool(forKey: defaultsKey)
-    }
-
-    /// 归属的「显示卡片」开关：卡片被关掉时，状态栏也不该再出现这一族窗口。
-    var visibilityDefaultsKey: String? {
-        switch self {
-        case .claude5h, .claudeWeek, .claudeFable: return "showClaude"
-        case .codex5h, .codexWeek, .kimi5h, .kimiSubscription, .grok, .kimi,
-             .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek,
-             .antigravityClaudeGPT5h, .antigravityArgonWeek:
-            return nil
-        }
-    }
-
-    /// 卡片开关没碰过时视为开（与 @AppStorage 声明的默认 true 一致）。
-    var isVisible: Bool {
-        guard let key = visibilityDefaultsKey else { return true }
-        let ud = UserDefaults.standard
-        return ud.object(forKey: key) == nil ? true : ud.bool(forKey: key)
     }
 
     var antigravityWindowID: String? {
@@ -192,7 +171,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     var window: MenuBarQuotaWindow? {
         switch self {
         case .claude5h, .codex5h, .kimi5h: return .fiveHour
-        case .claudeWeek, .claudeFable, .codexWeek, .kimi: return .week
+        case .claudeWeek, .claudeFable, .codexWeek: return .week
         case .antigravityGemini5h, .antigravityClaudeGPT5h: return .fiveHour
         case .antigravityGeminiWeek, .antigravityClaudeGPTWeek, .antigravityArgonWeek: return .week
         case .kimiSubscription, .grok: return nil
@@ -207,7 +186,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return AppDelegate.codexColor
         case .kimi5h, .kimiSubscription: return AppDelegate.kimicodeColor
         case .grok: return AppDelegate.grokColor
-        case .kimi: return AppDelegate.kimiColor
         case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
             return MenuBarTokenSource.antigravity.nsColor
         }
@@ -220,7 +198,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return Theme.codex
         case .kimi5h, .kimiSubscription: return Theme.kimicode
         case .grok: return Theme.grok
-        case .kimi: return Theme.kimicode
         case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
             return Theme.gemini
         }
@@ -237,7 +214,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return (usage.kimicode.p5, usage.kimicode.p5_stale)
         case .kimiSubscription: return (usage.kimicode.pw, usage.kimicode.pw_stale)
         case .grok: return (usage.grok.pct, usage.grok.stale)
-        case .kimi: return (usage.kimicode.weekly?.usedPercent, usage.kimicode.q_stale)
         case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
             guard let window = antigravityWindow(in: usage), let used = window.used_pct,
                   (0...100).contains(used) else { return (nil, nil) }
@@ -257,7 +233,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return usage.kimicode.r5
         case .kimiSubscription: return usage.kimicode.rw
         case .grok: return usage.grok.reset
-        case .kimi: return usage.kimicode.weekly?.reset_at
         case .antigravityGeminiWeek, .antigravityGemini5h, .antigravityClaudeGPTWeek, .antigravityClaudeGPT5h, .antigravityArgonWeek:
             return antigravityWindow(in: usage)?.reset
         }
@@ -270,13 +245,12 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         reading(in: usage).value != nil
     }
 
-    /// 勾选中、未被卡片开关隐藏的窗口，按 `allCases` 顺序排好。模型里存的是已用百分比，这里换成剩余。
+    /// 勾选中的窗口，按 `allCases` 顺序排好。模型里存的是已用百分比，这里换成剩余。
     /// 过期的读数照常显示（变淡）；窗口已经重置的不拿上一个窗口的数冒充，写「—」。
     static func metrics(in usage: Usage) -> [MenuBarMetric] {
         allCases.compactMap { source in
             let reading = source.reading(in: usage)
-            guard source.isVisible, source.isEnabled, source.isRenderable(in: usage),
-                  let used = reading.value else { return nil }
+            guard source.isEnabled, let used = reading.value else { return nil }
             let stale = reading.stale == true
             if SubscriptionQuotaPresentation.hasResetSinceReading(
                 stale: stale, reset: source.reset(in: usage)) {

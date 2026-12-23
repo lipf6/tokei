@@ -14,6 +14,7 @@ export const Theme = {
   zai: [0.38, 0.67, 0.98],
   grok: [0.65, 0.68, 0.75],
   grokBot: [0.95, 0.4, 0.64],
+  doubaoWork: [0.35, 0.66, 0.98],
   qoder: [0.9, 0.75, 0.35],
   qoderwork: [0.75, 0.65, 0.3],
   qodercli: [0.96, 0.84, 0.45],
@@ -21,6 +22,7 @@ export const Theme = {
   hermes: [0.4, 0.82, 0.6],
   zcode: [0.52, 0.8, 0.34],
   mimocode: [0.95, 0.5, 0.26],
+  deveco: [0.0, 0.49, 1.0],
   openclaw: [0.85, 0.45, 0.68],
   pi: [0.74, 0.58, 0.95],
   primeAgent: [0.96, 0.58, 0.28],
@@ -34,6 +36,7 @@ export const Theme = {
   kimicode: [0.2, 0.78, 0.66],
   musecode: [0.1, 0.42, 0.92],
   cmdcode: [0.22, 0.68, 0.32],
+  copilot: [0.54, 0.34, 0.90],
   devin: [0.42, 0.47, 0.98],
   minimax: [0.91, 0.25, 0.4],
   orange: [1.0, 0.62, 0.04],
@@ -66,9 +69,10 @@ export const fill = (alpha: number) => `rgba(255, 255, 255, ${alpha})`;
 
 export const FONT_SIZE_KEY = "panelFontSize";
 
-/** 字号设置（小 / 大），对应 Theme.fontSize(points)。 */
+/** Windows 字体按 CSS 像素适配，并保留原来的小 / 大字号偏好。 */
 export function fs(points: number): number {
-  return getPref<string>(FONT_SIZE_KEY, "small") === "large" ? points * 1.12 : points;
+  const scale = getPref<string>(FONT_SIZE_KEY, "small") === "large" ? 1.12 : 1;
+  return Math.max(10, points * 1.1 * scale);
 }
 
 export const CARD_RADIUS = 16;

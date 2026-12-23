@@ -22,8 +22,7 @@ final class AppDelegate {
     static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
     static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
     static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
-    static let kimiColor = NSColor(red: 168.0 / 255, green: 85.0 / 255, blue: 247.0 / 255, alpha: 1)
-    static let kimicodeColor = kimiColor
+    static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
 }
 
 enum DataLoader {
@@ -45,7 +44,6 @@ struct MenuBarQuotaSourceCheck {
         try checkReading()
         try checkAntigravity()
         try checkRenderable()
-        try checkClaudeVisibility()
         try checkDensity()
         try checkWindowGlyphsAreDistinct()
         try checkRenderedColor()
@@ -125,7 +123,7 @@ struct MenuBarQuotaSourceCheck {
     private static func checkSourceIdentity() throws {
         let order = MenuBarQuotaSource.allCases.map(\.rawValue)
         try expect(order == ["claude5h", "claudeWeek", "claudeFable",
-                             "codex5h", "codexWeek", "kimi5h", "kimiSubscription", "grok", "kimi",
+                             "codex5h", "codexWeek", "kimi5h", "kimiSubscription", "grok",
                              "antigravityGeminiWeek", "antigravityGemini5h", "antigravityClaudeGPTWeek",
                              "antigravityClaudeGPT5h", "antigravityArgonWeek"],
                    "quota source order changed: \(order)")
@@ -145,7 +143,7 @@ struct MenuBarQuotaSourceCheck {
         // 标签必须写清是哪个窗口，这是用户能分辨谁是谁的前提。
         let labels = MenuBarQuotaSource.allCases.map(\.label)
         try expect(labels == ["Claude 5h", "Claude 周", "Claude Fable",
-                              "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周",
+                              "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok",
                               "Antigravity Gemini 周", "Antigravity Gemini 5h", "Antigravity Claude/GPT 周",
                               "Antigravity Claude/GPT 5h", "Antigravity Gemini 4 Argon 周"],
                    "window labels changed: \(labels)")
@@ -162,7 +160,7 @@ struct MenuBarQuotaSourceCheck {
                    "only the two historically-on windows may default on: \(defaultOn)")
 
         let windows = MenuBarQuotaSource.allCases.map(\.window)
-        try expect(windows == [.fiveHour, .week, .week, .fiveHour, .week, .fiveHour, nil, nil, .week,
+        try expect(windows == [.fiveHour, .week, .week, .fiveHour, .week, .fiveHour, nil, nil,
                                .week, .fiveHour, .week, .fiveHour, .week],
                    "window kinds changed")
     }
@@ -217,11 +215,11 @@ struct MenuBarQuotaSourceCheck {
 
         let usage = try decodeFixture(fixtureJSON)
         let used = MenuBarQuotaSource.allCases.map { $0.reading(in: usage).value }
-        try expect(used == [20, 40, 10, 88, 35, 15, 55, 25, 45, 17, 19, 23, 29, 31], "reading mapped to the wrong field: \(used)")
+        try expect(used == [20, 40, 10, 88, 35, 15, 55, 25, 17, 19, 23, 29, 31], "reading mapped to the wrong field: \(used)")
 
         // 模型里存已用百分比，状态栏显示剩余，别把 100-x 丢了。
         let metrics = MenuBarQuotaSource.metrics(in: usage)
-        try expect(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75", "55", "83", "81", "77", "71", "69"],
+        try expect(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75", "83", "81", "77", "71", "69"],
                    "remaining conversion or order wrong: \(metrics.map(\.value))")
 
         // 账号没有这个窗口 → 整项不出现。
@@ -229,7 +227,7 @@ struct MenuBarQuotaSourceCheck {
         missingFable.claude.qf = nil
         try expect(MenuBarQuotaSource.metrics(in: missingFable).map(\.kind.displayName)
                     == ["Claude 5h", "Claude 周", "Codex 5h", "Codex 周",
-                        "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周", "Antigravity Gemini 周",
+                        "Kimi 5h", "Kimi 订阅", "Grok", "Antigravity Gemini 周",
                         "Antigravity Gemini 5h", "Antigravity Claude/GPT 周",
                         "Antigravity Claude/GPT 5h", "Antigravity Gemini 4 Argon 周"],
                    "a nil window must drop out entirely")
@@ -344,36 +342,6 @@ struct MenuBarQuotaSourceCheck {
                    "codex5h cannot render when the server sends no 5h window")
         try expect(MenuBarQuotaSource.codexWeek.isRenderable(in: weeklyOnlyCodex),
                    "the weekly window must survive a missing 5h window")
-    }
-
-    /// 「显示卡片」关掉 Claude Code 后，状态栏跟着撤下 Claude 一族窗口，其他家不受影响。
-    private static func checkClaudeVisibility() throws {
-        let ud = UserDefaults.standard
-        let keys = MenuBarQuotaSource.allCases.map(\.defaultsKey)
-        defer {
-            keys.forEach { ud.removeObject(forKey: $0) }
-            ud.removeObject(forKey: "showClaude")
-        }
-        keys.forEach { ud.set(true, forKey: $0) }
-
-        let usage = try decodeFixture(fixtureJSON)
-
-        // 没碰过开关：默认视为开，Claude 窗口照常出现。
-        ud.removeObject(forKey: "showClaude")
-        try expect(MenuBarQuotaSource.claude5h.isVisible,
-                   "unset showClaude must default to visible")
-        try expect(MenuBarQuotaSource.metrics(in: usage).contains { $0.kind == .quota(.claude5h) },
-                   "claude 5h must stay visible by default")
-
-        ud.set(false, forKey: "showClaude")
-        let names = MenuBarQuotaSource.metrics(in: usage).map(\.kind.displayName)
-        try expect(!names.contains { $0.hasPrefix("Claude") },
-                   "showClaude=false must hide every claude window: \(names)")
-        try expect(names == ["Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok", "Kimi 周",
-                             "Antigravity Gemini 周", "Antigravity Gemini 5h",
-                             "Antigravity Claude/GPT 周", "Antigravity Claude/GPT 5h",
-                             "Antigravity Gemini 4 Argon 周"],
-                   "non-claude windows must be unaffected: \(names)")
     }
 
     private static func checkDensity() throws {
@@ -501,7 +469,7 @@ struct MenuBarQuotaSourceCheck {
         }
     }
 
-    /// 一个把所有窗口都发全了的账号：Claude q5/q7/qf、Codex p5/pw、Kimi p5/pw/周、Grok pct，用量互不相同便于定位串线。
+    /// 一个把六个窗口都发全了的账号：Claude q5/q7/qf、Codex p5/pw、Grok pct，用量互不相同便于定位串线。
     private static let fixtureJSON = """
     {
       "claude": {
@@ -553,21 +521,6 @@ struct MenuBarQuotaSourceCheck {
         "pct": 25,
         "window": "week"
       },
-      "kimicode": {
-        "ranges": {
-          "today": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "weekly": {"used": 45, "limit": 100, "duration": 1, "unit": "week", "reset_at": 2000000000},
-        "limits": [],
-        "p5": 15,
-        "pw": 55,
-        "plan": "LEVEL_INTERMEDIATE"
-      },
       "antigravity": {
         "available": true,
         "windows": [
@@ -607,6 +560,19 @@ struct MenuBarQuotaSourceCheck {
           "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
           "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
         }
+      },
+      "kimicode": {
+        "ranges": {
+          "today": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
+          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
+          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
+          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
+          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
+          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
+        },
+        "p5": 15,
+        "pw": 55,
+        "plan": "LEVEL_INTERMEDIATE"
       }
     }
     """

@@ -1,7 +1,7 @@
 // 通用 token 卡片（PanelView.tokenUsageBlock）和用它的十几家工具，外加 Kimi Code。
 import * as Fmt from "../lib/fmt";
 import { data, L } from "../lib/i18n";
-import { getRange, tokenRange, type Ranges, type TokenModelStat, type TokenUsageRange } from "../lib/types";
+import { getRange, hasRecordedCost, tokenRange, type Ranges, type TokenModelStat, type TokenUsageRange } from "../lib/types";
 import {
   CardHead,
   CostHeadline,
@@ -73,8 +73,10 @@ export function UnpricedModelsNote({ models }: { models: TokenModelStat[] }) {
 export interface TokenUsageOptions {
   inclusiveIO?: boolean;
   showsCost?: boolean;
+  recordedCostOnly?: boolean;
   showsCredits?: boolean;
   reasonIncludedInOutput?: boolean;
+  outputOnly?: boolean;
 }
 
 /** 通用卡片的正文（卡头之下）：总量、指标格、未计价说明、按模型。 */
@@ -84,23 +86,28 @@ export function TokenUsageBody({
   ctx,
   inclusiveIO = false,
   showsCost = true,
+  recordedCostOnly = false,
   showsCredits = false,
   reasonIncludedInOutput = false,
+  outputOnly = false,
 }: { r: TokenUsageRange; tint: RGB; ctx: CardContext } & TokenUsageOptions) {
   const r = tokenRange(raw);
-  const total = r.in + r.out + r.cr + r.cw + (reasonIncludedInOutput ? 0 : r.reason);
-  const credit = showsCredits && r.credits > 0 ? [metric("circle.hexagongrid.fill", "Credits", Fmt.credits(r.credits))] : [];
+  const total = outputOnly ? r.out + r.reason : r.in + r.out + r.cr + r.cw + (reasonIncludedInOutput ? 0 : r.reason);
+  const credit = showsCredits && r.credits > 0 ? [metric("circle.hexagongrid.fill", outputOnly ? "Premium Requests" : "Credits", Fmt.credits(r.credits))] : [];
   return (
     <>
-      <CostHeadline value={Fmt.human(total)} caption={L("%@ 总量", ctx.rangeLabel)} />
+      <CostHeadline value={Fmt.human(total)} caption={outputOnly ? `${ctx.rangeLabel} · ${L("仅输出")}` : L("%@ 总量", ctx.rangeLabel)} />
       <MetricGrid
-        top={showsCost ? [metric("dollarsign.circle", L("≈成本"), estimatedCostLabel(raw))] : []}
-        hit={r.hit}
-        extra={[...credit, ...tokenUsageMetrics(raw, inclusiveIO), ...perfMetrics(r.perf)]}
+        top={showsCost && !outputOnly ? [recordedCostOnly
+          ? metric("dollarsign.circle", L("已记录费用"), hasRecordedCost(r) ? Fmt.nativeMoney(r.cost, r.cost_cny) : "—")
+          : metric("dollarsign.circle", L("≈成本"), estimatedCostLabel(raw))] : []}
+        hit={outputOnly ? 0 : r.hit}
+        extra={[...credit, ...(outputOnly ? [metric("arrow.up", L("输出"), Fmt.human(r.out)), metric("brain", L("推理"), Fmt.human(r.reason))] : tokenUsageMetrics(raw, inclusiveIO)), ...perfMetrics(r.perf)]}
         tint={tint}
       />
-      {showsCost && <UnpricedModelsNote models={r.models} />}
-      {r.models.length > 0 && (
+      {showsCost && !recordedCostOnly && !outputOnly && <UnpricedModelsNote models={r.models} />}
+      {outputOnly && r.models.map(m => <div key={m.model_id ?? m.name}>{data(m.name)} · {L("仅输出")}: {Fmt.human(m.out + (m.reason ?? 0))} ({L("输出")} {Fmt.human(m.out)} · {L("推理")} {Fmt.human(m.reason ?? 0)})</div>)}
+      {!outputOnly && r.models.length > 0 && (
         <ModelDisclosure
           rows={tokenModelRows(r.models, { reasonIncludedInOutput, inclusiveIO, perf: r.perf })}
           tint={tint}
@@ -116,7 +123,7 @@ export function TokenUsageCard({ title, r, tint, ctx, ...options }: { title: str
   return (
     <VStack>
       <CardHead title={title} tint={tint} sessions={sessions} />
-      {sessions > 0 ? <TokenUsageBody r={r} tint={tint} ctx={ctx} {...options} /> : <EmptyHint />}
+      {sessions > 0 || (options.showsCredits && (r.credits ?? 0) > 0) ? <TokenUsageBody r={r} tint={tint} ctx={ctx} {...options} /> : <EmptyHint />}
     </VStack>
   );
 }
@@ -158,8 +165,10 @@ function tokenCard(config: TokenUsageCardConfig): CardSpec {
         ctx={ctx}
         inclusiveIO={config.inclusiveIO}
         showsCost={config.showsCost}
+        recordedCostOnly={config.recordedCostOnly}
         showsCredits={config.showsCredits}
         reasonIncludedInOutput={config.reasonIncludedInOutput}
+        outputOnly={config.outputOnly}
       />
     ),
   };
@@ -173,6 +182,15 @@ export const mimocodeCard = tokenCard({
   title: "MiMoCode",
   visibleKey: "showMimoCode",
   tint: Theme.mimocode,
+});
+export const devecoCard = tokenCard({
+  id: "deveco",
+  key: "deveco",
+  name: "DevEco Code",
+  title: "DevEco Code",
+  visibleKey: "showDevEcoCode",
+  tint: Theme.deveco,
+  recordedCostOnly: true,
 });
 export const piCard = tokenCard({ id: "pi", key: "pi", name: "Pi", title: "Pi Coding Agent", visibleKey: "showPi", tint: Theme.pi });
 export const primeAgentCard = tokenCard({
@@ -221,14 +239,6 @@ export const deepseekHarnessCard = tokenCard({
   tint: Theme.deepseekHarness,
   inclusiveIO: true,
 });
-export const opencodeCard = tokenCard({
-  id: "opencode",
-  key: "opencode",
-  name: "OpenCode",
-  title: "OpenCode",
-  visibleKey: "showOpenCode",
-  tint: Theme.opencode,
-});
 export const qwencodeCard = tokenCard({
   id: "qwencode",
   key: "qwencode",
@@ -253,6 +263,19 @@ export const cmdcodeCard = tokenCard({
   title: "Command Code",
   visibleKey: "showCmdCode",
   tint: Theme.cmdcode,
+});
+
+export const copilotCard = tokenCard({
+  id: "copilot",
+  key: "copilot",
+  name: "GitHub Copilot",
+  title: "GitHub Copilot",
+  visibleKey: "showCopilot",
+  tint: Theme.copilot,
+  showsCost: false,
+  outputOnly: true,
+  showsCredits: true,
+  activeWhenTokensOrCredits: true,
 });
 
 // ---- Kimi Code：本地 token 统计 + 官方额度（5h 滚动窗口 + 订阅周期） ----

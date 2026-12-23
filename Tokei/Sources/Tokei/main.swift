@@ -44,7 +44,7 @@ final class Store: ObservableObject {
     private var retryCount = 0
     private var refreshInFlight = false { didSet { isRefreshing = refreshInFlight } }
     private var refreshPending = false
-    private var forceKimiQuotaRefreshPending = false
+    private var forceAntigravityQuotaRefreshPending = false
     private var dashboardPrewarmStarted = false
     private var quotaDetailPrewarmPending = false
     /// 上一次刷新开跑的时刻。调度按它算间隔，所以「面板打开顺手刷的那次」
@@ -113,16 +113,16 @@ final class Store: ObservableObject {
         }
     }
 
-    func refresh(forceKimiQuota: Bool = false, prewarmQuotaDetail: Bool = false) {
+    func refresh(forceAntigravityQuota: Bool = false, prewarmQuotaDetail: Bool = false) {
         guard !offline else { return }
         quotaDetailPrewarmPending = quotaDetailPrewarmPending || prewarmQuotaDetail
         if refreshInFlight {
             refreshPending = true
-            forceKimiQuotaRefreshPending = forceKimiQuotaRefreshPending || forceKimiQuota
+            forceAntigravityQuotaRefreshPending = forceAntigravityQuotaRefreshPending || forceAntigravityQuota
             return
         }
         refreshInFlight = true
-        performRefresh(forceKimiQuota: forceKimiQuota)
+        performRefresh(forceAntigravityQuota: forceAntigravityQuota)
     }
 
     /// 打开额度曲线页时立刻取数。
@@ -139,10 +139,10 @@ final class Store: ObservableObject {
         QuotaDetailRepository.shared.load(force: true)
     }
 
-    private func performRefresh(forceKimiQuota: Bool = false) {
+    private func performRefresh(forceAntigravityQuota: Bool = false) {
         lastRefreshStartedAt = Date()
         let startedAt = lastRefreshStartedAt
-        DataLoader.load(forceKimiQuota: forceKimiQuota, onAntigravity: { [weak self] quota in
+        DataLoader.load(forceAntigravityQuota: forceAntigravityQuota, onAntigravity: { [weak self] quota in
             self?.antigravityUpdates.quota = quota
         }) { [weak self] u in
             guard let self = self else { return }
@@ -244,10 +244,10 @@ final class Store: ObservableObject {
 
     private func finishRefresh() {
         if refreshPending {
+            let forceAntigravity = forceAntigravityQuotaRefreshPending
             refreshPending = false
-            let forceKimiQuota = forceKimiQuotaRefreshPending
-            forceKimiQuotaRefreshPending = false
-            performRefresh(forceKimiQuota: forceKimiQuota)
+            forceAntigravityQuotaRefreshPending = false
+            performRefresh(forceAntigravityQuota: forceAntigravity)
         } else {
             refreshInFlight = false
         }
@@ -266,15 +266,6 @@ final class Store: ObservableObject {
             totals[model.name, default: 0] +=
                 model.in + model.out + model.cr + model.cw
         }
-        let kimiRange = usage.kimicode.ranges.get(.today)
-        let kimiModels = kimiRange.models.reduce(into: [String: Int]()) { totals, model in
-            guard model.name != "合成" else { return } // l10n-ignore
-            totals[model.name, default: 0] +=
-                model.in + model.out + model.cr + model.cw + model.reason
-        }
-        let kimiFiveHour = usage.kimicode.limits.first {
-            $0.duration == 5 && $0.unit == "hour"
-        }
         quotaHistory.record(QuotaCapture(
             claudeFiveHourRemaining: claudeQuotaSource.claude.q5_stale == true
                 ? nil : claudeQuotaSource.claude.q5.map { 100 - $0 },
@@ -284,13 +275,10 @@ final class Store: ObservableObject {
                 ? nil : claudeQuotaSource.claude.qf.map { 100 - $0 },
             codexWeekRemaining: usage.codex.pw_stale == true
                 ? nil : usage.codex.pw.map { 100 - $0 },
-            kimiFiveHourRemaining: usage.kimicode.q_stale == true
-                ? nil : kimiFiveHour?.usedPercent.map { 100 - $0 },
-            kimiWeekRemaining: usage.kimicode.q_stale == true
-                ? nil : usage.kimicode.weekly?.usedPercent.map { 100 - $0 },
+            codexReadingAt: usage.codex.q_updated,
+            codexWeekResetAt: usage.codex.rw,
             claudeModelTotals: claudeModels,
             codexModelTotals: codexModels,
-            kimiModelTotals: kimiModels,
             antigravityRemaining: usage.antigravity.antigravityHistory()
         ))
     }
@@ -333,6 +321,22 @@ final class Store: ObservableObject {
         }
     }
 
+    func startAutoSync(minutes: Int) {
+        guard !offline else { return }
+        guard syncEnabled else { stopAutoSync(); return }
+        let interval = TimeInterval(minutes) * 60
+        if let timer = autoSyncTimer, timer.isValid, timer.timeInterval == interval { return }
+        stopAutoSync()
+        autoSyncTimer = Timer.scheduledTimer(withTimeInterval: interval,
+                                             repeats: true) { [weak self] _ in self?.doSync() }
+        let startupWorkItem = DispatchWorkItem { [weak self] in
+            self?.autoSyncStartupWorkItem = nil
+            self?.doSync()
+        }
+        autoSyncStartupWorkItem = startupWorkItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: startupWorkItem)
+    }
+
     func checkAntigravityRecoveryNotifications(now: Date = Date()) {
         guard !offline else { return }
         let accounts = localUsage?.antigravity.other_accounts ?? []
@@ -353,23 +357,6 @@ final class Store: ObservableObject {
         }
     }
 
-    func startAutoSync(minutes: Int) {
-        guard !offline else { return }
-        guard syncEnabled else { stopAutoSync(); return }
-        let interval = TimeInterval(minutes) * 60
-        if let timer = autoSyncTimer, timer.isValid, timer.timeInterval == interval { return }
-        stopAutoSync()
-        autoSyncTimer = Timer.scheduledTimer(withTimeInterval: interval,
-                                             repeats: true) { [weak self] _ in self?.doSync() }
-        autoSyncTimer?.tolerance = 5
-        let startupWorkItem = DispatchWorkItem { [weak self] in
-            self?.autoSyncStartupWorkItem = nil
-            self?.doSync()
-        }
-        autoSyncStartupWorkItem = startupWorkItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: startupWorkItem)
-    }
-
     func stopAutoSync() {
         autoSyncStartupWorkItem?.cancel()
         autoSyncStartupWorkItem = nil
@@ -381,15 +368,7 @@ final class Store: ObservableObject {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let store = Store()
     let panelLayout = PanelLayoutContext()
-    private lazy var statusItemController = StatusItemController(
-        target: self, action: #selector(handleStatusItemClick(_:)),
-        canRebuild: { [weak self] in !(self?.popover.isShown ?? false) },
-        didRebuild: { [weak self] in
-            self?.popoverAnchorButton = nil
-            self?.updateStatusTitle()
-        }
-    )
-    var statusItem: NSStatusItem! { statusItemController.item }
+    var statusItem: NSStatusItem!
     var popover = NSPopover()
     /// 每次右键现建，跟随当前界面语言。
     var statusMenu: NSMenu {
@@ -400,9 +379,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return menu
     }
     var timer: Timer?
-    /// 面板开着 30 秒刷一次，关着 60 秒；另有按上次耗时 ×2 的退避，扫得慢会自动拉长。
-    static let idleRefreshInterval: TimeInterval = 60
-    static let visibleRefreshInterval: TimeInterval = 30
+    /// 面板关着时按 30 秒刷；开着时用户正盯着看，30 秒的空窗会让人以为统计坏了，
+    /// 所以加密到 10 秒。关上就退回去，免得白白每 10 秒拉起一次 Python。
+    static let idleRefreshInterval: TimeInterval = 30
+    static let visibleRefreshInterval: TimeInterval = 10
     var globalMouseMonitor: Any?
     weak var popoverAnchorButton: NSStatusBarButton?
     private let popoverAnchor = PopoverAnchor()
@@ -415,17 +395,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var cardsMeasurement: (revision: UInt64, ceiling: CGFloat, size: CGSize)?
 
 
-    // 菜单栏额度颜色（与面板对应 Theme 一致）。
-    static let claudeColor = NSColor(
-        red: 217.0 / 255, green: 119.0 / 255, blue: 87.0 / 255, alpha: 1)
-    static let codexColor = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
-    static let grokColor = NSColor(
-        red: 231.0 / 255, green: 233.0 / 255, blue: 234.0 / 255, alpha: 1)
-    static let kimiColor = NSColor(
-        red: 168.0 / 255, green: 85.0 / 255, blue: 247.0 / 255, alpha: 1)
-    static let kimicodeColor = kimiColor
+    // 菜单栏额度颜色(与面板 Theme.claude/codex/grok 一致)。
+    static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
+    static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
+    static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
+    static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // macOS 26 上用可变宽度初始化时，状态栏项偶发在按钮拿到标题、图标之前就被压没，
+        // 进程在跑、菜单栏却看不到图标（issue #8，用户在 26.5 上复现并验证了这套处理）。
+        // 先按正方形占位并显式设为可见；拿到内容后 fitStatusItemWidth 再按内容定宽。
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.isVisible = true
+        if let b = statusItem.button {
+            b.action = #selector(handleStatusItemClick(_:))
+            b.target = self
+            b.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
         updateStatusTitle()
         DispatchQueue.main.async { [weak self] in
             self?.statusItem?.isVisible = true
@@ -467,11 +453,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.animates = false
         popover.delegate = self
 
-        // 启动时先把 Qoder IDE / Grok / Kimi / 千问办公额度开关落盘到 config.json,
+        // 启动时先把 Qoder IDE / Grok / 千问办公额度开关落盘到 config.json,
         // 确保随后的 refresh() 触发的 Python 扫描能读到正确配置。
         PanelView.syncQoderIdeConfigOnLaunch()
         PanelView.syncGrokLiveQuotaConfigOnLaunch()
-        PanelView.syncKimiLiveQuotaConfigOnLaunch()
         PanelView.syncQwenWorkQuotaConfigOnLaunch()
         let museEnabled = UserDefaults.standard.bool(forKey: "showMuse")
         SyncManager.setMuseEnabled(museEnabled)
@@ -528,7 +513,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard !self.store.isRefreshing, Date().timeIntervalSince(self.store.lastRefreshStartedAt) >= due else { return }
             self.store.refresh()
         }
-        tick.tolerance = 5
         RunLoop.main.add(tick, forMode: .common)
         timer = tick
         Timer.scheduledTimer(withTimeInterval: Updater.automaticCheckInterval, repeats: true) { _ in
@@ -629,8 +613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func fitStatusItemWidth(_ button: NSStatusBarButton) {
         button.invalidateIntrinsicContentSize()
         let compactWidth = ceil(button.intrinsicContentSize.width) + 4
-        let width = max(NSStatusBar.system.thickness, compactWidth)
-        if statusItem.length != width { statusItem.length = width }
+        statusItem.length = max(NSStatusBar.system.thickness, compactWidth)
         // 菜单栏图标是唯一入口，每次定宽都确认一次可见（issue #8）。
         statusItem.isVisible = true
     }
@@ -671,29 +654,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// 已经在运行时，再从访达、启动台或 Spotlight 打开 Tokei 就直接唤出面板。
-    /// 菜单栏入口失效时先重新注册，避免只能退出并重启整个应用。
+    /// 菜单栏图标被挤掉或系统没显示出来时（issue #8），这是唯一还能进来的入口。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        statusItemController.recoverOnReopen()
+        statusItem?.isVisible = true
         DispatchQueue.main.async { [weak self] in
-            self?.showPanelAfterReopen(attemptsRemaining: 10)
+            guard let self, !self.popover.isShown,
+                  let button = self.statusItem?.button, button.window != nil else { return }
+            self.popoverAnchorButton = button
+            self.togglePopover(anchorButton: button)
         }
         return false
-    }
-
-    /// macOS 26 异步连接新入口的窗口，等锚点就绪再展示，最多等待两秒。
-    @MainActor
-    private func showPanelAfterReopen(attemptsRemaining: Int) {
-        guard !popover.isShown else { return }
-        guard let button = statusItem?.button, button.window != nil,
-              button.bounds.width > 0 else {
-            guard attemptsRemaining > 0 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                self?.showPanelAfterReopen(attemptsRemaining: attemptsRemaining - 1)
-            }
-            return
-        }
-        popoverAnchorButton = button
-        togglePopover(anchorButton: button)
     }
 
     func autoFetchPricing() {
@@ -840,7 +810,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.popoverVisible = false
         stopFollowingAnchorWindow()
         popoverAnchor.close()
-        statusItemController.resumeRecovery()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -1027,14 +996,24 @@ if let idx = CommandLine.arguments.firstIndex(of: "--make-icon") {
 if let idx = CommandLine.arguments.firstIndex(of: "--lang"),
    CommandLine.arguments.count > idx + 1 {
     // 离屏截图检查各语言排版用：Tokei --lang en --shot /tmp/en.png
-    L10n.forcedLanguage = AppLanguage(rawValue: CommandLine.arguments[idx + 1])
+    let language = CommandLine.arguments[idx + 1]
+    L10n.forcedLanguage = AppLanguage(rawValue: language) ?? AppLanguage.matching(language)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--wrapped-story-shot") {
+    guard CommandLine.arguments.count > idx + 2 else {
+        fputs("Tokei --wrapped-story-shot <payload.json> <folder> [--year N] [--format story|feed] "
+              + "[--hide-projects] [--hide-costs] [--closed]\n", stderr)
+        exit(64)
+    }
+    WrappedStoryShot.run(payloadPath: CommandLine.arguments[idx + 1], folder: CommandLine.arguments[idx + 2])
 }
 
 if let idx = CommandLine.arguments.firstIndex(of: "--mode"),
    CommandLine.arguments.count > idx + 1 {
     let modes: [String: PanelView.PanelMode] = [
         "cards": .cards, "settings": .settings, "dashboard": .dashboard,
-        "quota": .quotaHistory, "projects": .projects,
+        "quota": .quotaHistory, "projects": .projects, "story": .wrappedStory,
     ]
     PanelView.initialMode = modes[CommandLine.arguments[idx + 1]] ?? .cards
 }

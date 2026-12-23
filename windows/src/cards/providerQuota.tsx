@@ -8,6 +8,7 @@ import { Icon } from "../ui/Icon";
 import {
   CardHead,
   CostHeadline,
+  hasResetSinceReading,
   HStack,
   metric,
   MetricGrid,
@@ -45,11 +46,23 @@ export interface ProviderQuotaDetail {
 
 export interface ProviderQuotaStat {
   available?: boolean;
+  account_id?: string;
+  mixed_since?: number;
+  accounts?: ProviderQuotaStat[];
+  status?: string | null;
   plan?: string | null;
   account?: string | null;
   windows?: ProviderQuotaWindow[];
   details?: ProviderQuotaDetail[];
   usage?: TokenUsageStat | null;
+  usage_fetch?: {
+    status: "complete" | "partial" | "unavailable";
+    reported_events?: number;
+    received_events?: number;
+    latest_day?: string;
+    latest_usage?: TokenUsageRange;
+    complete_from_day?: string;
+  };
   source?: string | null;
   updated?: number | null;
   stale?: boolean;
@@ -85,7 +98,9 @@ function detailValue(detail: ProviderQuotaDetail): string {
 }
 
 /** 套餐 / 账号、各额度窗口、明细与更新时间。 */
-export function ProviderQuotaContent({ quota, tint }: { quota: ProviderQuotaStat; tint: RGB }) {
+export function ProviderQuotaContent({ quota, tint, expiresAtReset = false }: {
+  quota: ProviderQuotaStat; tint: RGB; expiresAtReset?: boolean;
+}) {
   const windows = quota.windows ?? [];
   const details = (quota.details ?? []).slice(0, 12);
   return (
@@ -113,6 +128,8 @@ export function ProviderQuotaContent({ quota, tint }: { quota: ProviderQuotaStat
               detail={w.detail ? data(w.detail) : null}
               reset={w.reset}
               tint={tint}
+              stale={expiresAtReset && (quota.stale === true || hasResetSinceReading(true, w.reset))}
+              dimWhenStale={!expiresAtReset}
             />
           );
         }
@@ -235,9 +252,15 @@ function providerQuotaCard(config: ProviderQuotaCardConfig): CardSpec {
       if (config.id === "cursor") return totalTokens(r) > 0 || (r.requests ?? 0) > 0;
       return Boolean(quota.available) || totalTokens(r) > 0;
     },
-    presentation: (ctx) => (totalTokens(usageOf(ctx)) > 0 ? "standard" : "compact"),
-    // Mac 版这几张额度卡（Cursor、Zed、Sub2API、z.ai）的卡头没有复制按钮。
-    copyable: () => false,
+    presentation: (ctx) => {
+      const r = usageOf(ctx);
+      return totalTokens(r) > 0 || (r.requests ?? 0) > 0 ? "standard" : "compact";
+    },
+    // 有用量数据时允许复制分享图（Cursor、z.ai；无用量纯额度卡不显示）。
+    copyable: (ctx) => {
+      const r = usageOf(ctx);
+      return totalTokens(r) > 0 || (r.requests ?? 0) > 0;
+    },
     render: (ctx) => {
       const quota = quotaOf(ctx, config.key);
       const r = usageOf(ctx);
@@ -314,6 +337,7 @@ function tokenAndQuotaCard(config: {
   visibleKey: string;
   tint: RGB;
   emptyHint: () => string;
+  quotaHint?: (quota: ProviderQuotaStat) => string | undefined;
 }): CardSpec {
   const statOf = (ctx: CardContext) => (ctx.usage[config.key] as TokenAndQuotaStat | undefined) ?? {};
   return {
@@ -332,6 +356,7 @@ function tokenAndQuotaCard(config: {
       const r = tokenRange(raw);
       const quota = stat.quota ?? EMPTY_QUOTA;
       const hasUsage = r.sessions > 0;
+      const quotaHint = config.quotaHint?.(quota) ?? (hasUsage ? undefined : config.emptyHint());
       return (
         <VStack>
           <CardHead title={config.name} tint={config.tint} sessions={r.sessions} />
@@ -355,13 +380,20 @@ function tokenAndQuotaCard(config: {
               {hasUsage && <ThinDivider />}
               <ProviderQuotaContent quota={quota} tint={config.tint} />
             </>
-          ) : (
-            !hasUsage && <SetupHint text={config.emptyHint()} />
+          ) : quotaHint && (
+            <>
+              {hasUsage && <ThinDivider />}
+              <SetupHint text={quotaHint} />
+            </>
           )}
         </VStack>
       );
     },
   };
+}
+
+function devinDesktopHint(): string {
+  return L("请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；") + L("Token 统计来自 Devin CLI 的会话库。");
 }
 
 export const devinCard = tokenAndQuotaCard({
@@ -370,7 +402,12 @@ export const devinCard = tokenAndQuotaCard({
   name: "Devin",
   visibleKey: "showDevin",
   tint: Theme.devin,
-  emptyHint: () => L("请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；") + L("Token 统计来自 Devin CLI 的会话库。"),
+  emptyHint: devinDesktopHint,
+  quotaHint: (quota) => {
+    if (quota.status === "cache_expired") return L("Devin 额度缓存已过期。请打开 Devin 桌面端刷新额度。");
+    if (quota.status === "desktop_cache_missing") return devinDesktopHint();
+    return undefined;
+  },
 });
 
 export const minimaxCard = tokenAndQuotaCard({

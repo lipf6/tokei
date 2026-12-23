@@ -1,5 +1,5 @@
-// Mac 版用 SF Symbols；这里按同名映射到 lucide 图标，移植过来的代码可以照抄符号名。
-import type { CSSProperties } from "react";
+// Mac 版用 SF Symbols；这里将同名符号映射到跨平台的 lucide SVG。
+import { memo, type CSSProperties } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -21,6 +21,7 @@ import {
   Coffee,
   Copy,
   Cpu,
+  FileText,
   Flame,
   Folder,
   FolderOpen,
@@ -45,6 +46,7 @@ import {
   Radio,
   RefreshCw,
   RotateCw,
+  Search,
   Server,
   Settings,
   Shield,
@@ -112,6 +114,8 @@ const MAP: Record<string, LucideIcon> = {
   "cup.and.saucer.fill": Coffee,
   "moon.zzz": Moon,
   "doc.on.doc": Copy,
+  "doc.text": FileText,
+  magnifyingglass: Search,
   key: Key,
   "key.fill": Key,
   lock: Lock,
@@ -135,7 +139,7 @@ const MAP: Record<string, LucideIcon> = {
   "waveform.path.ecg": Activity,
 };
 
-export function Icon({
+export const Icon = memo(function Icon({
   name,
   size = 12,
   color,
@@ -149,5 +153,5 @@ export function Icon({
   style?: CSSProperties;
 }) {
   const Component = MAP[name] ?? Info;
-  return <Component size={size} color={color ?? "currentColor"} strokeWidth={strokeWidth} style={style} />;
-}
+  return <Component className="icon" size={size} color={color ?? "currentColor"} strokeWidth={strokeWidth} aria-hidden="true" focusable="false" style={{ flexShrink: 0, ...style }} />;
+});

@@ -3,20 +3,23 @@ import { claudeCard } from "./claude";
 import { codexCard } from "./codex";
 import { geminiCard } from "./gemini";
 import { grokBotCard, grokCard } from "./grok";
+import { doubaoWorkCard } from "./doubaowork";
 import { hermesCard } from "./hermes";
 import { openclawCard } from "./openclaw";
+import { opencodeCard } from "./opencode";
 import { cursorCard, devinCard, minimaxCard, sub2apiCard, zaiCard, zedCard } from "./providerQuota";
 import { qodercliCard, qodercliCNCard, qoderIdeCard, qoderworkCard } from "./qoder";
 import { qwenworkCard } from "./qwenwork";
 import type { CardSpec } from "./spec";
 import {
   cmdcodeCard,
+  copilotCard,
   codebuddyCard,
   deepseekHarnessCard,
   kimicodeCard,
   mimocodeCard,
+  devecoCard,
   musecodeCard,
-  opencodeCard,
   piCard,
   primeAgentCard,
   qwencodeCard,
@@ -35,6 +38,7 @@ export const CARDS: CardSpec[] = [
   zaiCard,
   grokCard,
   grokBotCard,
+  doubaoWorkCard,
   qoderIdeCard,
   qoderworkCard,
   qodercliCard,
@@ -42,6 +46,7 @@ export const CARDS: CardSpec[] = [
   hermesCard,
   zcodeCard,
   mimocodeCard,
+  devecoCard,
   openclawCard,
   piCard,
   primeAgentCard,
@@ -57,4 +62,5 @@ export const CARDS: CardSpec[] = [
   kimicodeCard,
   musecodeCard,
   cmdcodeCard,
+  copilotCard,
 ];

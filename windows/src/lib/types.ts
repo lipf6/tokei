@@ -22,26 +22,33 @@ export interface PerfModelStat {
   g?: number;
   tn?: number;
   th?: Record<string, number>;
+  /** Number of samples whose duration includes first-token wait. */
+  en?: number;
+  /** Number of samples based on an estimated generation span. */
+  estimated?: number;
 }
 
 export interface PerfStat extends PerfModelStat {
-  generation_only?: boolean;
-  en?: number;
   models?: Record<string, PerfModelStat> | null;
 }
 
-export function isGenerationOnly(perf: PerfStat | null | undefined): perf is PerfStat {
-  return !!perf && (perf.generation_only === true || (perf.n > 0 && perf.tn === perf.n && !perf.en));
-}
+const perfModelsByKey = new WeakMap<Record<string, PerfModelStat>, Map<string, PerfModelStat>>();
 
 /** 按模型行的显示名找这一行的速度；对不上时只比字母和数字（GLM-5.3 / glm 5.3）。 */
 export function modelPerf(perf: PerfStat | null | undefined, name: string): PerfModelStat | undefined {
-  const models = isGenerationOnly(perf) ? perf.models : undefined;
+  const models = perf?.models;
   if (!models) return undefined;
   if (models[name]) return models[name];
-  const key = matchKey(name);
-  const hit = Object.entries(models).find(([k]) => matchKey(k) === key);
-  return hit?.[1];
+  let index = perfModelsByKey.get(models);
+  if (!index) {
+    index = new Map();
+    for (const [label, value] of Object.entries(models)) {
+      const key = matchKey(label);
+      if (!index.has(key)) index.set(key, value);
+    }
+    perfModelsByKey.set(models, index);
+  }
+  return index.get(matchKey(name));
 }
 
 export function matchKey(name: string): string {
@@ -58,6 +65,8 @@ export interface ClaudeModelStat {
   pin: number;
   pout: number;
   pcr?: number | null;
+  web_searches?: number;
+  web_fetches?: number;
 }
 
 export interface ClaudeRange {
@@ -88,6 +97,18 @@ export interface ClaudeStat {
   qf_stale?: boolean | null;
 }
 
+export interface CodexServiceTier {
+  tier: string;
+  threshold?: number;
+  long_context: boolean;
+  fallback: boolean;
+  requests: number;
+  cost: number;
+  pin: number;
+  pout: number;
+  pcr: number;
+}
+
 export interface TokenModelStat {
   model_id?: string | null;
   name: string;
@@ -105,10 +126,10 @@ export interface TokenModelStat {
   pcr?: number;
   /** 没有公开价、按别的模型估算时参照的模型名。 */
   pref?: string | null;
+  service_tiers?: CodexServiceTier[];
 }
 
 export interface CodexRange {
-  generation_only?: boolean;
   hit: number;
   in: number;
   cached: number;
@@ -151,6 +172,7 @@ export interface CodexStat {
 }
 
 export interface TokenUsageRange {
+  has_recorded_cost?: boolean;
   tokens?: number;
   hit?: number;
   in?: number;
@@ -172,10 +194,15 @@ export interface TokenUsageStat {
   ranges: Ranges<TokenUsageRange>;
 }
 
+export function hasRecordedCost(r: TokenUsageRange): boolean {
+  return r.has_recorded_cost === true || (r.cost ?? 0) > 0 || (r.cost_cny ?? 0) > 0;
+}
+
 /** 规整成全部字段都有值的 TokenUsageRange，省得每处写 `?? 0`。 */
 export function tokenRange(r?: TokenUsageRange | null): Required<Omit<TokenUsageRange, "coverage" | "perf" | "cost_cny">> &
   Pick<TokenUsageRange, "coverage" | "perf" | "cost_cny"> {
   return {
+    has_recorded_cost: r?.has_recorded_cost ?? false,
     tokens: r?.tokens ?? 0,
     hit: r?.hit ?? 0,
     in: r?.in ?? 0,
@@ -201,11 +228,40 @@ export function totalTokens(r: TokenUsageRange): number {
 }
 
 /** 采集脚本 `--json` 的整份输出。各家的具体结构见各自的卡片文件。 */
+export interface DoubaoWorkRange {
+  sessions: number;
+  session_ids?: string[] | null;
+}
+
+export interface DoubaoWorkQuotaWindow {
+  window_type: 1 | 2;
+  used_percent: number;
+  start_time_ms: number;
+  end_time_ms: number;
+  less_than_one_percent: boolean;
+}
+
+/** Current local account snapshot; never aggregated with a selected activity period. */
+export interface DoubaoWorkQuota {
+  version: 1;
+  status: "connected" | "login_required" | "unavailable";
+  updated?: number | null;
+  windows: DoubaoWorkQuotaWindow[];
+}
+
+export interface DoubaoWorkStat {
+  ranges?: Partial<Record<RangeKey, DoubaoWorkRange>> | null;
+  source?: "doubaowork-local-cache" | null;
+  updated?: number | null;
+  quota?: DoubaoWorkQuota | null;
+}
+
 export interface Usage {
   claude: ClaudeStat;
   codex: CodexStat;
+  doubaowork?: DoubaoWorkStat | null;
   // 其余各家：gemini、grok、grok_bot、qoder、qoderwork、qodercli、qodercli_cn、hermes、
-  // zcode、mimocode、openclaw、pi、prime_agent、workbuddy、workbuddy_ai、codebuddy、
+  // zcode、mimocode、deveco、openclaw、pi、prime_agent、workbuddy、workbuddy_ai、codebuddy、
   // deepseek_harness、opencode、qwencode、qwenwork、kimicode、musecode、cmdcode、devin、
   // minimax、antigravity、cursor、zed、sub2api、zai
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

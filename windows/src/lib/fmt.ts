@@ -7,7 +7,7 @@ export function human(n: number): string {
   const v = Number(n) || 0;
   // 中文按「亿」进位；其他语言用国际通行的 B（十亿）。
   if (isChinese()) {
-    if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(1)}亿`; // l10n-ignore
+    if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(1)}${currentLanguage() === "zh" ? "亿" : "億"}`; // l10n-ignore
   } else if (v >= 1_000_000_000) {
     return `${(v / 1_000_000_000).toFixed(1)}B`;
   }
@@ -81,8 +81,9 @@ export function countdown(epoch?: number | null): string {
 }
 
 /** 输出速度：两位数以上取整（98 tok/s），以下留一位小数（6.2 tok/s）。 */
-export function tps(value: number): string {
-  return value >= 10 ? `${value.toFixed(0)} tok/s` : `${value.toFixed(1)} tok/s`;
+export function tps(value: number, estimated = false): string {
+  const speed = value >= 10 ? `${value.toFixed(0)} tok/s` : `${value.toFixed(1)} tok/s`;
+  return estimated ? `≈ ${speed}` : speed;
 }
 
 /** 首字延迟这类秒级时长：1.4s、12s。 */

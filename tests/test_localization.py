@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "Tokei" / "Sources" / "Tokei"
 RESOURCES = ROOT / "Tokei" / "Localization"
-LANGUAGES = ("en", "fr", "ja", "ko")
+LANGUAGES = ("en", "fr", "ja", "ko", "zh-Hant", "zh-Hant-HK")
 CJK = re.compile(r"[一-鿿]")
 
 # 通过变量传给 L() 的 key：源码里看不到字面量，在这里登记。
@@ -166,17 +166,6 @@ def collector_keys(source=None):
         source = (ROOT / "usage.30s.py").read_text(encoding="utf-8")
     keys = {}
     previous = None
-    # Python 3.12+ 把 f-string 拆成 FSTRING_START/MIDDLE/END：START 只含前缀和引号，
-    # 字面量都是 MIDDLE（含格式说明），表达式在 {} 里。逐 token 拼回「连续 %@ 天」模板，
-    # raw 保留表达式原文供 COLLECTOR_IGNORE（如 \{F\}）匹配。
-    fstring_start = getattr(tokenize, "FSTRING_START", None)
-    fstring_middle = getattr(tokenize, "FSTRING_MIDDLE", None)
-    fstring_end = getattr(tokenize, "FSTRING_END", None)
-    template = None
-    raw = ""
-    start_line = 0
-    brace_depth = 0
-    in_format_spec = False
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         # Python 3.12 将 f-string 拆成多种 token；统一交给下面的 AST 处理。
         if (token.type == tokenize.STRING and CJK.search(token.string)
@@ -296,6 +285,22 @@ plain = "普通标签"
         missing = sorted(all_keys() - set(english))
         self.assertEqual(missing, [], "英文词表缺这些句子：\n" + "\n".join(missing))
 
+    def test_traditional_chinese_covers_mac_and_hong_kong_overrides(self):
+        base = load_strings("zh-Hant")
+        hk = load_strings("zh-Hant-HK")
+        self.assertEqual(sorted(all_keys() - set(base)), [])
+        self.assertFalse(set(hk) - set(base))
+        self.assertTrue(all(v.strip() for v in [*base.values(), *hk.values()]))
+        for key in ("隐私与额度", "项目足迹", "年度最常用工具", "你的 %@ 年度小票已出"):
+            self.assertNotEqual(base[key], hk[key])
+
+    def test_hong_kong_uses_written_chinese_including_fallbacks(self):
+        # These vernacular particles belong in a separate Cantonese locale.
+        # Match the effective translations only, never user content or keys.
+        written = {**load_strings("zh-Hant"), **load_strings("zh-Hant-HK")}
+        for key, text in written.items():
+            self.assertNotRegex(text, r"[嘅喺咗啲嗰唔冇佢嚟㗎喇喎咁嘢]|睇收據|仲計緊", key)
+
     def test_every_translation_keeps_the_placeholders_of_the_original(self):
         for language in LANGUAGES:
             for key, value in load_strings(language).items():
@@ -343,6 +348,8 @@ class PackagingTests(unittest.TestCase):
         script = (ROOT / "Tokei" / "package.sh").read_text(encoding="utf-8")
         self.assertIn("Localization/*.lproj", script)
         self.assertIn("CFBundleLocalizations", script)
+        for language in LANGUAGES:
+            self.assertIn(f"<string>{language}</string>", script)
 
 
 if __name__ == "__main__":

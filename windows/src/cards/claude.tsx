@@ -11,6 +11,7 @@ import {
   MetricGrid,
   perfMetrics,
   QuotaRow,
+  QuotaLoading,
   QuotaStateNotice,
   StaleQuotaFootnote,
   ThinDivider,
@@ -21,6 +22,7 @@ import { ModelDisclosure, type ModelRow } from "../ui/models";
 import { fs, T, Theme } from "../ui/theme";
 import type { CardContext, CardSpec } from "./spec";
 import { quotaState, recentUsageHint } from "./shared";
+import { CycleSpendRow } from "./CycleSpendRow";
 
 export const EMPTY_CLAUDE_RANGE: ClaudeRange = { hit: 0, in: 0, out: 0, cr: 0, cw: 0, cost: 0, models: [], sessions: 0 };
 
@@ -47,6 +49,7 @@ function ClaudeQuotaStatus({ stat }: { stat: ClaudeStat }) {
 
 function ClaudeCard({ ctx }: { ctx: CardContext }) {
   const c = ctx.usage.claude;
+  const cliQuota = ctx.pref("claudeCLIQuotaEnabled", false);
   const r = getRange(c.ranges, ctx.range, EMPTY_CLAUDE_RANGE);
   const sessions = r.sessions ?? 0;
   const state = quotaState([
@@ -71,6 +74,8 @@ function ClaudeCard({ ctx }: { ctx: CardContext }) {
         tokOut: m.out,
         tokCR: m.cr,
         tokCW: m.cw,
+        webSearches: m.web_searches,
+        webFetches: m.web_fetches,
         perf: modelPerf(r.perf, m.name),
         hasBreakdown: true,
       };
@@ -112,7 +117,10 @@ function ClaudeCard({ ctx }: { ctx: CardContext }) {
           <ThinDivider />
           {c.q5 != null && <QuotaRow title={L("5h 剩余")} pct={100 - c.q5} reset={c.q5_reset} tint={Theme.claude} stale={c.q5_stale === true} />}
           {c.q7 != null && (
-            <QuotaRow title={L("周 · 全部剩余")} pct={100 - c.q7} reset={c.q7_reset} tint={Theme.claude} stale={c.q7_stale === true} />
+            <>
+              <QuotaRow title={L("周 · 全部剩余")} pct={100 - c.q7} reset={c.q7_reset} tint={Theme.claude} stale={c.q7_stale === true} />
+              <CycleSpendRow payload={ctx.quotaDetail} tool="claude" reset={c.q7_reset} />
+            </>
           )}
           {c.qf != null && (
             <QuotaRow title={L("周 · Fable 剩余")} pct={100 - c.qf} reset={c.qf_reset} tint={Theme.orange} stale={c.qf_stale === true} />
@@ -123,13 +131,16 @@ function ClaudeCard({ ctx }: { ctx: CardContext }) {
         sessions > 0 && (
           <>
             <ThinDivider />
-            <QuotaStateNotice
+            {ctx.previewing ? <QuotaLoading /> : (
+              <QuotaStateNotice
               title={L("暂未获取到额度数据")}
-              detail={L("用量统计不受影响；打开 Claude Desktop 的 Usage 页面即可读到额度。")}
+              detail={cliQuota ? L("用量统计不受影响；登录态或网络恢复后会自动重试。")
+                : L("仅使用 CLI 时，可在「隐私与额度」开启 Claude Code CLI 额度查询。")}
               source={L("Claude Code 额度缓存")}
               updated={c.q_updated}
               tint={Theme.claude}
-            />
+              />
+            )}
           </>
         )
       )}

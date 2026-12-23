@@ -37,7 +37,7 @@ struct ClaudeModelStat: Codable, Identifiable {
 /// o/g/th 是算出它们的累加值（输出 token、生成秒数、TTFT 细分桶直方图），合并多台设备时据此重算。
 /// 用不可变的引用类型：Usage 里有一百多处 perf，做成值类型会把本来就很大的 Usage 再撑大。
 final class PerfStat: Codable, Equatable {
-    private enum CodingKeys: String, CodingKey { case tps, ttft, n, o, g, tn, th, models, en, generation_only, estimated }
+    private enum CodingKeys: String, CodingKey { case tps, ttft, n, o, g, tn, th, models, en, estimated }
     private let indexLock = NSLock()
     private var normalizedModels: [String: PerfModelStat]?
     let tps: Double
@@ -49,9 +49,7 @@ final class PerfStat: Codable, Equatable {
     let th: [String: Int]?
     let models: [String: PerfModelStat]?
     let en: Int?
-    var generation_only: Bool? = true
-    var isGenerationOnly: Bool { generation_only == true || (n > 0 && tn == n && (en ?? 0) == 0) }
-    var estimated: Int? = nil
+    let estimated: Int?
 
     init(tps: Double, ttft: Double?, n: Int, o: Int? = nil, g: Double? = nil, tn: Int? = nil,
          th: [String: Int]? = nil, models: [String: PerfModelStat]? = nil, en: Int? = nil,
@@ -63,7 +61,7 @@ final class PerfStat: Codable, Equatable {
     }
 
     static func == (lhs: PerfStat, rhs: PerfStat) -> Bool {
-        lhs.isGenerationOnly == rhs.isGenerationOnly && lhs.overall == rhs.overall && lhs.models == rhs.models
+        lhs.overall == rhs.overall && lhs.models == rhs.models
     }
 
     var overall: PerfModelStat {
@@ -73,7 +71,7 @@ final class PerfStat: Codable, Equatable {
     /// 按模型行的显示名找这一行的速度。两边名字出自同一套归并规则，但同一模型的大小写、
     /// 标点写法可能不完全一样（GLM-5.3 / glm 5.3），对不上时只比字母和数字。
     func model(named name: String) -> PerfModelStat? {
-        guard isGenerationOnly, let models, !models.isEmpty else { return nil }
+        guard let models, !models.isEmpty else { return nil }
         if let exact = models[name] { return exact }
         indexLock.lock()
         defer { indexLock.unlock() }
@@ -91,8 +89,8 @@ final class PerfStat: Codable, Equatable {
 
     /// 跨设备合并：速度 = 输出 token 合计 ÷ 生成秒数合计，TTFT 按合并后的直方图重新取中位数。
     static func merged(_ lhs: PerfStat?, _ rhs: PerfStat?) -> PerfStat? {
-        guard let lhs, lhs.isGenerationOnly else { return rhs?.isGenerationOnly == true ? rhs : nil }
-        guard let rhs, rhs.isGenerationOnly else { return lhs }
+        guard let lhs else { return rhs }
+        guard let rhs else { return lhs }
         let total = lhs.overall.merged(with: rhs.overall)
         var models = lhs.models ?? [:]
         for (name, stat) in rhs.models ?? [:] {
@@ -236,8 +234,6 @@ struct CodexRange: Codable {
     var models: [TokenModelStat] = []
     var perf: PerfStat? = nil
 
-    var generation_only = true
-
     var tokens: Int { `in` + cached + out }
 
     // The ledger can retain tokens after the original sessions have been removed.
@@ -273,10 +269,7 @@ struct CodexRange: Codable {
             else { continue }
             models[i].modelId = "openai/" + id
         }
-        // 旧设备的速度汇总可能包含等待，只合并能确认口径的样本。
-        if try c.decodeIfPresent(Bool.self, forKey: .generation_only) == true {
-            perf = try? c.decodeIfPresent(PerfStat.self, forKey: .perf)
-        }
+        perf = try? c.decodeIfPresent(PerfStat.self, forKey: .perf)
     }
 }
 
@@ -1013,115 +1006,21 @@ struct TokenUsageRanges: Codable {
 }
 struct TokenUsageStat: Codable { var ranges: TokenUsageRanges }
 
-/// Kimi 官方额度的一行窗口（周额度或 5 小时额度）。
-struct KimiQuotaRow: Codable, Identifiable {
-    var name: String?
-    var duration: Int?
-    var unit: String?
-    var used: Double
-    var limit: Double
-    var reset_at: Int?
-
-    var id: String { "\(name ?? "quota"):\(duration ?? 0):\(unit ?? "")" }
-    var usedPercent: Double? {
-        guard limit > 0 else { return nil }
-        return min(100, max(0, used / limit * 100))
-    }
-}
-
-/// Kimi Extra Usage 钱包余额与月度上限。
-struct KimiExtraUsage: Codable {
-    var balance_cents: Int
-    var total_cents: Int
-    var monthly_limit_enabled: Bool
-    var monthly_limit_cents: Int
-    var monthly_used_cents: Int
-    var currency: String
-}
-
-/// Kimi Code 既有本地 token 统计,也有官方额度。weekly/limits/extra_usage 来自
-/// fork 的 OAuth 自动续期采集；p5/pw/plan 是同一 payload 按上游口径（5h 滚动窗口 +
-/// 订阅周期）的投影。订阅窗口的周期长度接口没有给,因此只透传它返回的重置时刻,
-/// 不替它命名周期。额度字段全部可选，兼容只报本地用量的旧输出。
-struct KimiStat: Codable {
+/// Kimi Code 既有本地 token 统计,也有官方额度(5h 滚动窗口 + 订阅周期)。
+/// 订阅窗口的周期长度接口没有给,因此只透传它返回的重置时刻,不替它命名周期。
+struct KimiCodeStat: Codable {
     var ranges: TokenUsageRanges
-    var weekly: KimiQuotaRow?
-    var limits: [KimiQuotaRow]
-    var extra_usage: KimiExtraUsage?
-    var q_updated: Int?
-    var q_source: String?
-    var q_stale: Bool?
-    var q_error: String?
-    var p5: Double?
-    var pw: Double?
-    var r5: Int?
-    var rw: Int?
-    var p5_stale: Bool?
-    var pw_stale: Bool?
-    var plan: String?
+    var p5: Double? = nil
+    var pw: Double? = nil
+    var r5: Int? = nil
+    var rw: Int? = nil
+    var q_updated: Int? = nil
+    var p5_stale: Bool? = nil
+    var pw_stale: Bool? = nil
+    var plan: String? = nil
 
-    var hasQuota: Bool {
-        p5 != nil || pw != nil || weekly != nil || !limits.isEmpty || extra_usage != nil
-    }
-    var hasStaleQuota: Bool { p5_stale == true || pw_stale == true || q_stale == true }
-
-    init(ranges: TokenUsageRanges) {
-        self.ranges = ranges
-        weekly = nil
-        limits = []
-        extra_usage = nil
-        q_updated = nil
-        q_source = nil
-        q_stale = nil
-        q_error = nil
-        p5 = nil
-        pw = nil
-        r5 = nil
-        rw = nil
-        p5_stale = nil
-        pw_stale = nil
-        plan = nil
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = try c.decodeIfPresent(TokenUsageRanges.self, forKey: .ranges) ?? .empty
-        weekly = try c.decodeIfPresent(KimiQuotaRow.self, forKey: .weekly)
-        limits = try c.decodeIfPresent([KimiQuotaRow].self, forKey: .limits) ?? []
-        extra_usage = try c.decodeIfPresent(KimiExtraUsage.self, forKey: .extra_usage)
-        q_updated = try c.decodeIfPresent(Int.self, forKey: .q_updated)
-        q_source = try c.decodeIfPresent(String.self, forKey: .q_source)
-        q_stale = try c.decodeIfPresent(Bool.self, forKey: .q_stale)
-        q_error = try c.decodeIfPresent(String.self, forKey: .q_error)
-        p5 = try c.decodeIfPresent(Double.self, forKey: .p5)
-        pw = try c.decodeIfPresent(Double.self, forKey: .pw)
-        r5 = try c.decodeIfPresent(Int.self, forKey: .r5)
-        rw = try c.decodeIfPresent(Int.self, forKey: .rw)
-        p5_stale = try c.decodeIfPresent(Bool.self, forKey: .p5_stale)
-        pw_stale = try c.decodeIfPresent(Bool.self, forKey: .pw_stale)
-        plan = try c.decodeIfPresent(String.self, forKey: .plan)
-    }
-
-    /// 从磁盘快照读回的额度不再是实时数据：来源改记为缓存，
-    /// 并按更新时间（与 Python 端一致的 5 分钟 TTL）和各窗口重置时间重判过期；
-    /// 只加过期标记，不清除 Python 已标的 stale。
-    mutating func normalizePersistentQuota(now: Date = Date()) {
-        let epoch = Int(now.timeIntervalSince1970)
-        if q_source == "live" { q_source = "cache" }
-        var expired = false
-        if let updated = q_updated {
-            expired = updated > epoch || epoch - updated > 300
-        } else {
-            expired = true
-        }
-        if let reset = weekly?.reset_at, reset <= epoch { expired = true }
-        if limits.contains(where: { ($0.reset_at ?? .max) <= epoch }) { expired = true }
-        q_stale = (q_stale == true) || expired
-        if expired {
-            if p5 != nil { p5_stale = true }
-            if pw != nil { pw_stale = true }
-        }
-    }
+    var hasQuota: Bool { p5 != nil || pw != nil }
+    var hasStaleQuota: Bool { p5_stale == true || pw_stale == true }
 }
 
 /// A single quota bucket reported by the QwenWork desktop app.
@@ -1834,7 +1733,7 @@ struct Usage: Codable {
     @Boxed var opencode: OpenCodeStat
     @Boxed var qwencode: TokenUsageStat
     @Boxed var qwenwork: QwenWorkQuota
-    @Boxed var kimicode: KimiStat
+    @Boxed var kimicode: KimiCodeStat
     @Boxed var muse: MuseStat
     @Boxed var musecode: TokenUsageStat
     @Boxed var cmdcode: TokenUsageStat
@@ -1890,7 +1789,7 @@ struct Usage: Codable {
         opencode = try c.decode(OpenCodeStat.self, forKey: .opencode)
         qwencode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .qwencode) ?? TokenUsageStat(ranges: .empty)
         qwenwork = (try? c.decodeIfPresent(QwenWorkQuota.self, forKey: .qwenwork)) ?? QwenWorkQuota()
-        kimicode = try c.decodeIfPresent(KimiStat.self, forKey: .kimicode) ?? KimiStat(ranges: .empty)
+        kimicode = try c.decodeIfPresent(KimiCodeStat.self, forKey: .kimicode) ?? KimiCodeStat(ranges: .empty)
         musecode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .musecode) ?? TokenUsageStat(ranges: .empty)
         cmdcode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .cmdcode) ?? TokenUsageStat(ranges: .empty)
         copilot = try c.decodeIfPresent(TokenUsageStat.self, forKey: .copilot) ?? TokenUsageStat(ranges: .empty)
@@ -1966,7 +1865,7 @@ enum Fmt {
         let v = Double(n)
         // 中文按「亿」进位；其他语言用国际通行的 B（十亿）。
         if L10n.isChinese {
-            if v >= 100_000_000 { return String(format: "%.1f亿", v / 100_000_000) } // l10n-ignore
+            if v >= 100_000_000 { return String(format: "%.1f", v / 100_000_000) + L("亿") }
         } else if v >= 1_000_000_000 {
             return String(format: "%.1fB", v / 1_000_000_000)
         }
@@ -1979,33 +1878,6 @@ enum Fmt {
     static func grouped(_ n: Int) -> String {
         PanelLabelFormatters.shared.current().count.string(from: NSNumber(value: n)) ?? String(n)
     }
-
-    // DateFormatter 非线程安全;以下 formatter 只在 UI 主线程使用(调用点均为
-    // 视图格式化),按 KeepAwake.swift / QuotaHistoryView.swift 的先例 static 缓存,
-    // 不再每次调用新建。
-    private static let resetFormatter: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "MM-dd HH:mm"; return f
-    }()
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "MM-dd"; return f
-    }()
-    private static let beijingFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "MM-dd HH:mm"
-        return f
-    }()
-    private static let beijingFullFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f
-    }()
-    private static let isoDayFormatter: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f
-    }()
 
     static func reset(_ epoch: Int?) -> String {
         guard let e = epoch else { return "?" }

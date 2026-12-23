@@ -53,6 +53,7 @@ export interface DailyCost {
   openclaw?: number | null;
   zcode?: number | null;
   mimocode?: number | null;
+  deveco?: number | null;
   devin?: number | null;
   minimax?: number | null;
   pi?: number | null;
@@ -65,6 +66,7 @@ export interface DailyCost {
   kimicode?: number | null;
   musecode?: number | null;
   cmdcode?: number | null;
+  copilot?: number | null;
   cny_by_tool?: Record<string, number> | null;
   cost_cny?: number | null;
   total: number;
@@ -115,6 +117,7 @@ export interface DailyCost {
   g_in?: number | null;
   g_out?: number | null;
   g_cr?: number | null;
+  g_cw?: number | null;
   g_reason?: number | null;
   tokens?: number;
 }
@@ -186,10 +189,22 @@ export interface WrappedData {
   weekday: number[];
   projects: WrappedProject[];
   max_projs_day: number;
+  project_count?: number;
+  project_tokens?: number;
   night_share: number;
   first_day: string;
   achievements: WrappedAchievement[];
   period: string;
+}
+
+export interface WrappedPreviousYear {
+  year: number;
+  tokens?: number;
+  active_days?: number;
+  tokens_to_date?: number;
+  active_days_to_date?: number;
+  through?: string;
+  first_day?: string;
 }
 
 export interface DashboardPayload {
@@ -197,6 +212,10 @@ export interface DashboardPayload {
   models: ModelCost[];
   provider_models?: ModelCost[] | null;
   wrapped: WrappedData;
+  wrapped_years?: number[];
+  tool_tokens?: Record<string, number>;
+  tool_months?: Record<string, number[]>;
+  story?: { today?: string; previous_year?: WrappedPreviousYear };
 }
 
 /** 缺字段时补成 Mac 版 WrappedData() 的默认值。 */
@@ -217,6 +236,8 @@ export function normalizeWrapped(raw: Partial<WrappedData> | null | undefined): 
     weekday: w.weekday ?? [],
     projects: w.projects ?? [],
     max_projs_day: w.max_projs_day ?? 0,
+    project_count: w.project_count,
+    project_tokens: w.project_tokens,
     night_share: w.night_share ?? 0,
     first_day: w.first_day ?? "",
     achievements: w.achievements ?? [],
@@ -230,5 +251,9 @@ export function normalizePayload(raw: Partial<DashboardPayload>): DashboardPaylo
     models: raw.models ?? [],
     provider_models: raw.provider_models ?? [],
     wrapped: normalizeWrapped(raw.wrapped),
+    wrapped_years: raw.wrapped_years,
+    tool_tokens: raw.tool_tokens,
+    tool_months: raw.tool_months,
+    story: raw.story,
   };
 }
