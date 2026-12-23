@@ -321,22 +321,6 @@ final class Store: ObservableObject {
         }
     }
 
-    func startAutoSync(minutes: Int) {
-        guard !offline else { return }
-        guard syncEnabled else { stopAutoSync(); return }
-        let interval = TimeInterval(minutes) * 60
-        if let timer = autoSyncTimer, timer.isValid, timer.timeInterval == interval { return }
-        stopAutoSync()
-        autoSyncTimer = Timer.scheduledTimer(withTimeInterval: interval,
-                                             repeats: true) { [weak self] _ in self?.doSync() }
-        let startupWorkItem = DispatchWorkItem { [weak self] in
-            self?.autoSyncStartupWorkItem = nil
-            self?.doSync()
-        }
-        autoSyncStartupWorkItem = startupWorkItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: startupWorkItem)
-    }
-
     func checkAntigravityRecoveryNotifications(now: Date = Date()) {
         guard !offline else { return }
         let accounts = localUsage?.antigravity.other_accounts ?? []
@@ -355,6 +339,22 @@ final class Store: ObservableObject {
         DataLoader.removeAntigravityAccount(account) { [weak self] _ in
             self?.refresh()
         }
+    }
+
+    func startAutoSync(minutes: Int) {
+        guard !offline else { return }
+        guard syncEnabled else { stopAutoSync(); return }
+        let interval = TimeInterval(minutes) * 60
+        if let timer = autoSyncTimer, timer.isValid, timer.timeInterval == interval { return }
+        stopAutoSync()
+        autoSyncTimer = Timer.scheduledTimer(withTimeInterval: interval,
+                                             repeats: true) { [weak self] _ in self?.doSync() }
+        let startupWorkItem = DispatchWorkItem { [weak self] in
+            self?.autoSyncStartupWorkItem = nil
+            self?.doSync()
+        }
+        autoSyncStartupWorkItem = startupWorkItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: startupWorkItem)
     }
 
     func stopAutoSync() {
